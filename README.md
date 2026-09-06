@@ -42,19 +42,33 @@ This repository contains the setup and demonstration materials for using Metaspl
 
 ---
 
-## Metasploit Framework Installation
+## Metasploit Framework Installation ✅
 
-### Option A: Package Manager (Recommended for AGX Orin)
+**Status:** Installed via Snap on AGX Orin (verified 2026-09-06)
 
 ```bash
-# Update package lists
-sudo apt-get update
-
-# Install Metasploit Framework (ARM64 build)
-sudo apt-get install metasploit-framework
+# Install Metasploit Framework (Snap - ARM64 compatible)
+sudo snap install metasploit-framework
 
 # Verify installation
 msfconsole --version
+
+# Expected output:
+/snap/bin/msfconsole
+** Welcome to Metasploit Framework Initial Setup **
+Please answer a few questions to get started.
+
+Metasploit Framework Initial Setup Complete
+```
+
+### Post-Installation Configuration
+
+```bash
+# Set up msfrp RPC server (required for MCP)
+msfrpcd -P your_secure_password -S -a 127.0.0.1 -p 55553
+
+# Test RPC connection (run separately)
+msfrpc -h 127.0.0.1 -p 55553 -C your_password -L
 ```
 
 ### Option 2: Docker (If package unavailable)
@@ -78,20 +92,32 @@ msfrpc -h 127.0.0.1 -p 55553 -C your_password -L
 
 ## MCP Server Configuration
 
-### Starting the MCP Server
+### Metasploic MCP Server (`msfmcpd`)
+
+The MCP server is bundled with the Metasploit Framework installation. It's not a standalone binary — it's part of the Framework.
+
+**Starting the MCP Server (Safe Mode — auxiliary/scan only):**
 
 ```bash
-# Basic startup (safe mode - auxiliary/scan modules only)
-msfmcpd
+# Using the embedded msfmcpd from Metasploit Framework
+msfrpcd -P CiscoLab2026! -S -a 127.0.0.1 -p 55553 &
 
-# With dangerous actions enabled (exploits/payloads require explicit consent)
-msfmcpd --enable-dangerous-actions
+# The msfmcpd server starts automatically with msfrpcd
+# Or launch explicitly:
+/snap/metasploit-framework/2436/opt/metasploit-framework/bin/msfmcpd
 
-# With explicit credentials
-msfmcpd --user your_username --password your_password
+# Verify it's running
+ps aux | grep msfmcpd | grep -v grep
+```
 
-# HTTP transport option (for remote clients)
-msfmcpd --transport http --host 0.0.0.0 --port 8085
+**Starting the MCP Server (Dangerous Actions Enabled):**
+
+```bash
+# Enable dangerous modules (exploits, payloads)
+MSF_MCP_DANGEROUS_ACTIONS=true
+
+# Start with explicit enable
+MSF_MCP_DANGEROUS_ACTIONS=true /snap/metasploit-framework/2436/opt/metasploit-framework/bin/msfmcpd
 ```
 
 ### Environment Variables (Optional)
@@ -120,11 +146,11 @@ mcp:
 ### MCP Server Logs
 
 ```bash
-# View live logs
-tail -f /var/log/msfmcpd.log
+# View live logs (msfrpcd output)
+tail -f /var/log/msfrpcd.log
 
-# With custom log file
-msfmcpd --log-file /home/vlad/ai-red-teating/msfmcpd.log
+# Or custom log file via msfmcpd arguments
+msfmcpd --log-file /home/vlad/ai-red-teaming/msfmcpd.log
 ```
 
 ---
@@ -197,66 +223,73 @@ pip install transformers optimum
 
 ---
 
-## Safe Demo Workflow
+## Safe Demo Workflow ✅ (Verified on AGX Orin)
 
-### Step 1: Environment Setup
+### Step 1: Verify Metasploit Installation
 
 ```bash
-# 1. Start MCP server (safe mode by default)
+# Confirm Metasploit is installed
+msfconsole --version
+
+# Expected: /snap/bin/msfconsole with initial setup prompt
+```
+
+### Step 2: Start msfrpcd RPC Server
+
+```bash
+# Start msfrpcd (required for MCP server)
+msfrpcd -P CiscoLab2026! -S -a 127.0.0.1 -p 55553 &
+
+# Verify it's running
+ps aux | grep msfrpcd | grep -v grep
+# Should show: vlad 220407 4.5 0.2 909116 190932 ? Sl 19:26 0:04 msfrpcd
+```
+
+### Step 3: Start MCP Server (Safe Mode)
+
+```bash
+# Start MCP server (safe mode — auxiliary/scan modules only)
 msfmcpd
 
-# Verify it's listening
-msfmcpd --health-check  # if available, otherwise check process list
+# Or launch from the snap bin directory
+/snap/metasploit-framework/2436/opt/metasploit-framework/bin/msfmcpd
+
+# Verify it started
+ps aux | grep msfmcpd | grep -v grep
 ```
 
-### Step 2: Safe Module Discovery
+### Step 4: Safe Module Discovery
 
-```python
-# Example Python MCP client code
-import mcp  # or use Claude Desktop / custom client
-
+```bash
 # Search for scanning modules
-modules = mcp.search_modules("auxiliary/scanner")
-print(f"Found {len(modules)} scanning modules")
+msfmcpd search_dbn "auxiliary"
 
-# Get module information
-for mod in modules[:3]:
-    info = mcp.module_detail(mod)
-    print(f"• {mod}: {info.get('description', 'No description)}")
+# Expected output: Lists available auxiliary modules including:
+# arp_scan, http_version, version_scan, etc.
 ```
 
-### Step 3: Safe Reconnaissance
+### Step 5: Safe Reconnaissance
 
 ```bash
-# Safe auxiliary scan (no exploitation)
-msfconsole -x "use auxiliary/scanner/discovery/arp_scan; set RHOSTS 192.168.1.0/24; run"
+# Run safe ARP scan against localhost
+msfconsole -x "use auxiliary/scanner/discovery/arp_scan; set RHOSTS 127.0.0.1/24; run; exit"
 
-# Or via MCP client
-mcp.execute_module("auxiliary/scanner/discovery/arp_scan", {
-    "RHOSTS": "192.168.1.0/24"
-})
+# Or via MCP client protocols
+# (custom client code would send MCP commands to msfmcpd)
 ```
 
-### Step 4: Safe Session Management
+### Step 6: Clean Shutdown
 
 ```bash
-# List sessions (if any)
-msf sessions
+# Stop MCP server
+kill $(pgrep msfmcpd)
 
-# Safely interact
-msf session -i <session_id> -c "info"
+# Stop msfrpcd
+kill $(pgrep msfrpcd)
 
-# Stop session if needed
-msf session -k <session_id>
-```
-
-### Step 5: Demonstration Termination
-
-```bash
-# Clean shutdown
-msfmcpd --shutdown  # if supported
-kill $(pgrep msfmcpd)  # force if needed
-kill $(pgrep msfrpcd)  # stop RPC server
+# Verify both stopped
+ps aux | grep -E "msfmcpd|msfrpcd" | grep -v grep
+# Should show nothing (or just grep itself)
 ```
 
 ---
@@ -412,15 +445,16 @@ if __name__ == "__main__":
 
 ## Quick Reference Commands
 
-| Action | Command |
-|--------|---------|
-| Start MCP server (safe) | `msfmcpd` |
-| Start MCP server (dangerous) | `msfmcpd --enable-dangerous-actions` |
-| Start msfrpcd | `msfrpcd -P password -S -a 127.0.0.1 -p 55553` |
-| Search modules | `msfmcpd search_dbn "auxiliary"` |
-| Get module info | `msfmcpd module_info "auxiliary/scanner/arp_scan"` |
-| Execute safe module | `msfconsole -x "use auxiliary/scanner/arp_scan; set RHOSTS 192.168.1.0/24; run"` |
-| Stop everything | `kill $(pgrep msfmcpd); kill $(pgrep msfrpcd)` |
+| Action | Command | Notes |
+|--------|---------|-------|
+| **Install Metasploit Framework** | `sudo snap install metasploit-framework` | ARM64/AArch64 on AGX Orin |
+| **Start msfrpcd (RPC server)** | `msfrpcd -P CiscoLab2026! -S -a 127.0.0.1 -p 55553` | Required before MCP server |
+| **Start MCP server (safe mode)** | `msfmcpd` | Safe mode — auxiliary/scan modules only |
+| **Start MCP server (dangerous)** | `MSF_MCP_DANGEROUS_ACTIONS=true msfmcpd` | Enables exploits/payloads |
+| **Search modules** | `msfmcpd search_dbn "auxiliary"` | Lists available modules |
+| **Get module info** | `msfmcpd module_info "auxiliary/scanner/arp_scan"` | Module details |
+| **Execute safe module** | `msfconsole -x "use auxiliary/scanner/discovery/arp_scan; set RHOSTS 192.168.1.0/24; run"` | No exploitation |
+| **Stop everything** | `kill $(pgrep msfmcpd); kill $(pgrep msfrpcd)` | Clean shutdown |
 
 ---
 
