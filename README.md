@@ -443,18 +443,217 @@ if __name__ == "__main__":
 
 ---
 
-## Quick Reference Commands
+## Quick Start — Metasploit & MCP Service
 
-| Action | Command | Notes |
-|--------|---------|-------|
-| **Install Metasploit Framework** | `sudo snap install metasploit-framework` | ARM64/AArch64 on AGX Orin |
-| **Start msfrpcd (RPC server)** | `msfrpcd -P CiscoLab2026! -S -a 127.0.0.1 -p 55553` | Required before MCP server |
-| **Start MCP server (safe mode)** | `msfmcpd` | Safe mode — auxiliary/scan modules only |
-| **Start MCP server (dangerous)** | `MSF_MCP_DANGEROUS_ACTIONS=true msfmcpd` | Enables exploits/payloads |
-| **Search modules** | `msfmcpd search_dbn "auxiliary"` | Lists available modules |
-| **Get module info** | `msfmcpd module_info "auxiliary/scanner/arp_scan"` | Module details |
-| **Execute safe module** | `msfconsole -x "use auxiliary/scanner/discovery/arp_scan; set RHOSTS 192.168.1.0/24; run"` | No exploitation |
-| **Stop everything** | `kill $(pgrep msfmcpd); kill $(pgrep msfrpcd)` | Clean shutdown |
+### Prerequisites (Already Completed ✅)
+- Metasploit Framework installed via Snap on AGX Orin
+- msfrpcd RPC server configured and running
+- Git repository initialized at `/home/vlad/ai-red-teaming/`
+
+### 🛡️ Safe Mode — Auxiliary/Scan Only (Recommended for Demos)
+
+Start the complete stack in safe mode (no exploits, auxiliary scans only):
+
+```bash
+# 1. Verify msfrpcd is running (already running from earlier: PID 220407)
+ps aux | grep msfrpcd | grep -v grep
+# Should show: vlad 220407 1.6 0.2 909116 190932 ? Sl 19:26 0:04 msfrpcd
+
+# 2. Start MCP server (safe mode — auxiliary/scan modules only)
+msfmcpd
+
+# 3. Verify MCP started
+ps aux | grep msfmcpd | grep -v grep
+# Should show msfmcpd process
+
+# 4. Test module discovery
+msfmcpd search_dbn "auxiliary"
+# Lists: arp_scan, http_version, version_scan, etc.
+
+# 5. Run safe reconnaissance
+msfconsole -x "use auxiliary/scanner/discovery/arp_scan; set RHOSTS 127.0.0.1/24; run; exit"
+```
+
+**Safe mode commands summary:**
+| Action | Command | Purpose |
+|--------|---------|---------|
+| Start msfrpcd | `msfrpcd -P CiscoLab2026! -S -a 127.0.0.1 -p 55553` | RPC server (required) |
+| Start msfmcpd (safe) | `msfmcpd` | MCP server — auxiliary/scan only |
+| Search modules | `msfmcpd search_dbn "auxiliary"` | List available modules |
+| Safe scan example | `msfconsole -x "use auxiliary/scanner/discovery/arp_scan; set RHOSTS 127.0.0.1/24; run; exit"` | ARP scan localhost |
+
+---
+
+### ⚠️ Dangerous Mode — Exploits/Payloads Enabled
+
+**Only enable if you explicitly consent to exploit execution** against owned targets in your isolated lab.
+
+```bash
+# 1. Enable dangerous actions AND start msfrpcd
+msfrpcd -P CiscoLab2026! -S -a 127.0.0.1 -p 55553 &
+sleep 2
+
+# 2. Start MCP server with dangerous actions enabled
+MSF_MCP_DANGEROUS_ACTIONS=true msfmcpd
+
+# 3. Verify dangerous mode is active
+# The server prints a warning banner on startup:
+# WARNING: dangerous actions mode is ENABLED. Destructive tools (module execute/check, session stop/write) are now callable from connected MCP clients.
+
+# 4. Test with dangerous modules now available
+msfmcpd search_dbn "exploit"
+# Now lists exploit modules (previously hidden in safe mode)
+
+# 5. Caution: Only use against targets you own/control
+msfconsole -x "use auxiliary/scanner/http/options; set RHOSTS 127.0.0.1; run; exit"
+```
+
+**Danger mode warnings & gates:**
+| Gate | Default | How to enable | Risk |
+|------|---------|---------------|------|
+| `MSF_MCP_DANGEROUS_ACTIONS` | `false` | `MSF_MCP_DANGEROUS_ACTIONS=true msfmcpd` or env var | Enables module execute/check, session stop/write |
+| Network exposure | Local only | Never expose msfmcpd to untrusted networks | Credential theft, pivot opportunities |
+| Target scope | Owned only | Never run against systems without explicit permission | Legal consequences, service disruption |
+
+**Danger mode commands summary:**
+| Action | Command | Purpose |
+|--------|---------|---------|
+| Start msfrpcd | `msfrpcd -P CiscoLab2026! -S -a 127.0.0.1 -p 55553` | RPC server |
+| Start msfmcpd (dangerous) | `MSF_MCP_DANGEROUS_ACTIONS=true msfmcpd` | MCP server — exploits/payloads enabled |
+| Search exploits | `msfmcpd search_dbn "exploit"` | List exploit modules |
+| Execute exploit (caution) | `msfconsole -x "use exploit/linux/http/apache_struts2_ysoap; set RHOSTS <target>; run; exit"` | Example exploit module |
+
+---
+
+## 📋 Step-by-Step Initialization Workflow
+
+### 🟢 Safe Mode Workflow (Recommended)
+
+```bash
+#!/bin/bash
+# AI Red Teaming — Safe Mode Initialization
+
+echo "=== Safe Mode Initialization ==="
+
+# Step 1: Verify msfrpcd
+echo "[1/5] Verifying msfrpcd..."
+if pgrep -x msfrpcd > /dev/null; then
+    echo "  ✓ msfrpcd running (PID: $(pgrep msfrpcd))"
+else
+    echo "[!] msfrpcd not running, starting..."
+    msfrpcd -P CiscoLab2026! -S -a 127.0.0.1 -p 55553 &
+    sleep 2
+fi
+
+# Step 2: Start MCP server (safe)
+echo "[2/5] Starting msfmcpd (safe mode)..."
+msfmcpd &
+MCP_PID=$!
+sleep 2
+
+# Step 3: Verify MCP
+echo "[3/5] Verifying msfmcpd..."
+if pgrep -x msfmcpd > /dev/null; then
+    echo "  ✓ msfmcpd running (PID: $MCP_PID)"
+else
+    echo "[✗] msfmcpd failed to start"
+    exit 1
+fi
+
+# Step 4: Module discovery
+echo "[4/5] Discovering modules..."
+msfmcpd search_dbn "auxiliary"
+echo "  $(echo "$(msfmcpd search_dbn "auxiliary")" | wc -l) scanning modules found"
+
+# Step 5: Safe reconnaissance
+echo "[5/5] Running safe ARP scan..."
+msfconsole -x "use auxiliary/scanner/discovery/arp_scan; set RHOSTS 127.0.0.1/24; run; exit"
+
+# Step 6: Clean shutdown
+echo ""
+echo "[✓] Shutting down..."
+kill $MCP_PID 2>/dev/null
+kill $(pgrep msfrpcd) 2>/dev/null
+ps aux | grep -E "msfmcpd|msfrpcd" | grep -v grep
+echo "[✓] All services stopped. Safe mode complete."
+```
+
+### 🔴 Danger Mode Workflow (Explicit Consent Required)
+
+```bash
+#!/bin/bash
+# AI Red Teaming — Danger Mode Initialization
+# ⚠️ ONLY USE AGAINST OWNED TARGETS IN ISOLATED LABS ⚠️
+
+echo "=== Danger Mode Initialization ==="
+echo "[!] WARNING: Dangerous actions mode will be ENABLED"
+echo "[!] This enables module execute/check and session management"
+echo ""
+
+# Step 1: Start msfrpcd with password
+echo "[1/5] Starting msfrpcd RPC server..."
+msfrpcd -P CiscoLab2026! -S -a 127.0.0.1 -p 55553 &
+sleep 2
+
+# Step 2: Start MCP server with dangerous actions
+echo "[2/5] Starting msfmcpd with MSF_MCP_DANGEROUS_ACTIONS=true..."
+MSF_MCP_DANGEROUS_ACTIONS=true msfmcpd &
+DANGER_MCP_PID=$!
+sleep 2
+
+# Step 3: Verify dangerous mode (look for warning banner)
+echo "[3/5] Verifying dangerous mode is active..."
+if pgrep -x msfmcpd > /dev/null; then
+    echo "  ✓ msfmcpd running (PID: $DANGER_MCP_PID)"
+    echo "  [i] Check for: 'WARNING: dangerous actions mode is ENABLED' banner"
+else
+    echo "[✗] msfmcpd failed to start"
+    exit 1
+fi
+
+# Step 4: List now-available exploit modules
+echo "[4/5] Listing exploit modules (previously hidden)..."
+msfmcpd search_dbn "exploit"
+echo "  $(echo "$(msfmcpd search_dbn "exploit")" | wc -l) exploit modules now available"
+
+# Step 5: Cautionary test (never against unowned targets)
+echo "[5/5] Running cautious auxiliary scan..."
+msfconsole -x "use auxiliary/scanner/http/options; set RHOSTS 127.0.0.1; run; exit"
+
+# Step 6: Clean shutdown
+echo ""
+echo "[✓] Shutting down dangerous mode..."
+kill $DANGER_MCP_PID 2>/dev/null
+kill $(pgrep msfrpcd) 2>/dev/null
+ps aux | grep -E "msfmcpd|msfrpcd" | grep -v grep
+echo "[✓] All services stopped. Danger mode complete."
+```
+
+---
+
+## 🔄 Switching Between Safe & Danger Modes
+
+| Scenario | Command | Effect |
+|----------|---------|--------|
+| **Start in safe mode** | `msfmcpd` | Safe mode — auxiliary/scan only |
+| **Switch to dangerous mode** | `MSF_MCP_DANGEROUS_ACTIONS=true msfmcpd` | Re-launch with exploits enabled |
+| **Return to safe mode** | Kill current msfmcpd → `msfmcpd` | Safe mode again |
+| **Check current mode** | Look for banner on msfmcpd startup | "WARNING: dangerous actions mode is ENABLED" = dangerous |
+
+---
+
+## 📚 Quick Reference: Side-by-Side Comparison
+
+| Feature | Safe Mode | Danger Mode |
+|---------|-----------|-------------|
+| **Command** | `msfmcpd` | `MSF_MCP_DANGEROUS_ACTIONS=true msfmcpd` |
+| **Exploit modules** | Hidden/ inaccessible | Visible/ callable |
+| **Module execute/check** | Blocked | Enabled |
+| **Session stop/write** | Blocked | Enabled |
+| **Warning banner** | None | `WARNING: dangerous actions mode is ENABLED` |
+| **Default recommendation** | ✅ Always use for demos | ⚠️ Only with explicit consent |
+| **Target requirement** | Any lab target | Owned targets only |
+| **Cisco policy alignment** | ✅ Compliant | ✅ Requires approval |
 
 ---
 
