@@ -89,6 +89,9 @@ def parse_args(argv=None):
     p.add_argument("--lr", type=float, default=1e-4)
     p.add_argument("--grad-accum", type=int, default=8)
     p.add_argument("--save-steps", type=int, default=80)
+    p.add_argument("--warmup-steps", type=int, default=160,
+                   help="Absolute warmup steps (warmup_ratio is not accepted by "
+                        "TRL 1.15's SFTConfig). Size to the run: ~3-5%% of total.")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--gdn-ba", action="store_true",
                    help="Also target in_proj_b / in_proj_a on the GDN layers.")
@@ -345,8 +348,8 @@ def run_train(args):
         learning_rate=args.lr,
         lr_scheduler_type="cosine",
         # warmup_ratio is not accepted by TRL 1.15's SFTConfig (same family of
-        # rejects as group_by_length); ~3% of ~5,342 steps as absolute steps.
-        warmup_steps=160,
+        # rejects as group_by_length); absolute steps via --warmup-steps.
+        warmup_steps=args.warmup_steps,
         logging_steps=10,
         save_strategy="steps",
         save_steps=args.save_steps,
