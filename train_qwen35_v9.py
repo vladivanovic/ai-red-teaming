@@ -342,7 +342,9 @@ def run_train(args):
         use_liger_kernel=True,          # FLCE: 248K vocab x 32K tokens
         assistant_only_loss=True,       # requires marker-bearing template (audit!)
         packing=False,                  # unverified for GDN recurrent state
-        group_by_length=True,
+        # NOTE: group_by_length deliberately absent — TRL 1.15's SFTConfig does
+        # NOT accept it (TypeError; same crash as v6 phase-2). It's a speed knob
+        # only; correctness is unaffected. Max's Mac TRL accepts it — Orin does not.
         max_length=32768,
         report_to=[],
         seed=args.seed,
