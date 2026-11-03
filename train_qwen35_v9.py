@@ -270,6 +270,22 @@ def run_train(args):
         tok_kwargs["revision"] = rev
     print(f"[train] loading {src} (revision={rev}) as {ModelCls.__name__}")
     tokenizer = AutoTokenizer.from_pretrained(src, **tok_kwargs)
+    # Apply the SAME marker-bearing template the audit validated. Without it,
+    # assistant_only_loss silently trains on the full sequence (tool results
+    # included) — the exact failure the audit gate exists to block.
+    if args.chat_template_file:
+        with open(args.chat_template_file) as f:
+            tokenizer.chat_template = f.read()
+        print(f"[train] chat template from {args.chat_template_file}")
+    if "{% generation %}" not in (tokenizer.chat_template or ""):
+        print("=" * 72)
+        print("[train] *** ABORT: assistant_only_loss=True but the active chat")
+        print("[train] template lacks {% generation %} markers. Training would")
+        print("[train] run full-sequence loss (teaches fabricating tool outputs).")
+        print("[train] Pass --chat-template-file with TRL's marker-bearing")
+        print("[train] template (trl/chat_templates/qwen3_5_nothink_training.jinja).")
+        print("=" * 72)
+        return 4
     model = ModelCls.from_pretrained(src, **load_kwargs)
     model.config.use_cache = False
 
