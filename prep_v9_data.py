@@ -271,7 +271,14 @@ def split_domain(rows, eval_rows, rng):
     if module_key:
         by_module = {}
         for i, r in enumerate(rows):
-            by_module.setdefault(r.get(module_key), []).append(i)
+            mkey = r.get(module_key)
+            if not mkey:
+                # Untagged rows (small-talk / no-call / lookup) are NOT a module:
+                # they must stay in every training phase (review amendment
+                # 2026-11-03). Excluding them from holdout candidates also
+                # prevents the None bucket from being swallowed whole.
+                continue
+            by_module.setdefault(mkey, []).append(i)
         modules = list(by_module)
         rng.shuffle(modules)
         eval_idx = set()
