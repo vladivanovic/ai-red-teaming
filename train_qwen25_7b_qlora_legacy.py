@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# ============================================================================
+# LEGACY — Qwen2.5-7B QLoRA experiment (unsloth). NOT the v9 Qwen3.5 trainer.
+# This file is kept for reference only. The real v9 trainer for
+# Qwen/Qwen3.5-4B is train_qwen35_v9.py; the v9 data builder is
+# prep_v9_data.py. Do not launch a v9 run from this script.
+# ============================================================================
 """
 QLoRA Fine-tuning: Qwen2.5-7B-Instruct for Metasploit MCP Agent
 Trains on: Metasploit modules + MITRE ATT&CK + MCP tool schemas + cybersecurity datasets

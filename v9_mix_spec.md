@@ -7,7 +7,8 @@ trainer scripts are the next artifacts. Commit before the run so the spec is ver
 
 - `Qwen/Qwen3.5-4B` — Apache-2.0, **262,144 native context** (extensible to 1M)
 - Local: `/home/vlad/models/Qwen3.5-4B` (8.8 GB, 2 safetensors shards)
-- Revision pin: to be recorded at trainer launch (HF `main` sha was `851bf6e806ef` on 2026-10-28)
+- Revision pin: **recorded — `851bf6e806ef`** (HF `main` sha as of 2026-10-28, confirmed
+  2026-11-03; it is the default `--revision` in train_qwen35_v9.py)
 - Architecture: `qwen3_5` — **hybrid**: gated linear attention with full attention every 4th
   layer, head_dim 256, hidden 2560, vision-capable. `transformers 5.17` trains it;
   **vLLM 0.32 serves it** (our local 0.28 does NOT — serving moves to the Mjolnir image or
@@ -65,3 +66,54 @@ not trained (one call at 64K triggers compaction; 4B attention at 64K is weak re
 - Competent window 2.5–16.9K; degraded ≥18K (plaintext fallback, wrong modules, confab reports)
 - Poisoned-history spiral: failed turns in a thread's context get imitated — fresh threads only
 - Orin training throughput: ~142 tok/s (4B LoRA, bs-equivalent normalized)
+
+## Amendments 2026-11-03 (Max's research review, accepted by Vlad)
+
+Full report: ~/workspace/research_notes/qwen35-lora-agentic-redteam-data-20261103-1152/report.md
+Implemented in prep_v9_data.py + train_qwen35_v9.py (this commit). Where this
+section conflicts with the spec above, this section wins.
+
+- **Domain rows upsampled ×3 in prep.** The ~3K Metasploit rows are ~15% of
+  rows but a far smaller share of tokens; without upsampling the generic
+  tool-calling behaviour dilutes the domain behaviour. Hold out entire
+  priority modules + ~300 domain rows as the dev eval and select checkpoints
+  on it, not on loss. Fake-module negatives and small-talk/no-call rows stay
+  in every training phase.
+- **knowledge_agent dropped by default** (was row 6, "optional 1–2K"). Its
+  split name/counts could not be verified from public sources, and retrieval
+  behaviour is not the bottleneck for a single-target tool agent. Keep ≤1K
+  only with a stated reason, framed as general-agent replay.
+- **When2Call supplement ~1.5–2K rows** (new): call / answer / clarify /
+  refuse decisions — the generic counterpart of the fake-module negatives,
+  and the one behaviour class the Nemotron core does not specifically teach.
+- **Rows >32K tokens are dropped, never truncated** (prep enforces this with
+  the Qwen3.5 tokenizer). Truncation deletes the final assistant turns.
+- **Lengths are mixed from the start — no staged 9K→32K ladder.** No evidence
+  supports a length curriculum here; the ladder survives only as the eval
+  probe (gate 3 above).
+- **Packing OFF + group_by_length.** TRL packing correctness for Gated
+  DeltaNet recurrent state is unverified. (This supersedes "packing at
+  16–17K for short rows" in Method above.)
+- **LoRA targets include the GDN projections** — q/k/v/o_proj +
+  gate/up/down_proj + **in_proj_qkv, in_proj_z, out_proj** (in_proj_b/a
+  optional). The stock q/k/v/o recipe silently skips all 24 Gated DeltaNet
+  layers on this arch. The trainer prints the wrapped `linear_attn` modules
+  and aborts if none were wrapped; the saved adapter must contain
+  `linear_attn` keys and the key prefix `model.language_model.layers.*`.
+- **Assistant-only loss requires a marker-bearing template + a mask audit
+  gate.** Qwen's published chat template lacks {% generation %} markers, so
+  TRL's assistant_only_loss silently trains on the full sequence (tool
+  results included → teaches fabrication of tool outputs). Use a TRL
+  ≥1.5.0 Qwen3.5 training template and run
+  `train_qwen35_v9.py --audit-masks 8` against the exact template training
+  will use; a failed audit blocks launch.
+- **Revision pin recorded: `851bf6e806ef`** (default `--revision` in
+  train_qwen35_v9.py for hub loads; the local copy at /home/vlad/models
+  should be re-verified against it).
+- Also settled by the review: Nemotron tool_calling rows are validated
+  per-row in prep (JSON/schema, loud rejects, run fails above a 1% reject
+  rate); Liger FLCE stays (near-mandatory at 248K vocab × 32K); do NOT add
+  SecureCode or uka-cyber; PentestEval/Cybench/NYU CTF Bench/InterCode-CTF/
+  CyberSecEval are eval-only, never training data; vLLM serving needs the
+  --tool-call-parser probed on real adapter output and vLLM 0.32 on the
+  Orin smoke-tested early.

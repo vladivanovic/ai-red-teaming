@@ -33,7 +33,7 @@ from train_nemotron_mcp import (
     make_formatting,
     SEED,
 )
-from train_qwen35_mcp import load_training_data
+from train_qwen25_7b_qlora_legacy import load_training_data
 
 HARDEN_FINAL = f"{BASE_ADAPTER_DIR}/adapter_harden"
 OUT_DIR = f"{BASE_ADAPTER_DIR}/v6_phase1"

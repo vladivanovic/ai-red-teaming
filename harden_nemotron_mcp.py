@@ -18,7 +18,7 @@ import random
 import sys
 import types
 
-# unsloth stub: train_qwen35_mcp imports it at module top (data layer only)
+# unsloth stub: train_qwen25_7b_qlora_legacy imports it at module top (data layer only)
 if "unsloth" not in sys.modules:
     _stub = types.ModuleType("unsloth")
 
@@ -39,7 +39,7 @@ from train_nemotron_mcp import (  # noqa: E402
     MODEL_PATH,
     make_formatting,
 )
-from train_qwen35_mcp import SEED, load_training_data  # noqa: E402
+from train_qwen25_7b_qlora_legacy import SEED, load_training_data  # noqa: E402
 
 CHECKPOINT = f"{BASE_ADAPTER_DIR}/checkpoint-1004"
 OUT_DIR = f"{BASE_ADAPTER_DIR}/harden_run"

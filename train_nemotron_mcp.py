@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Train Nemotron-Nano-4B-v1.1 on the v5 red-team MCP corpus.
 
-Minimal-diff sibling of train_qwen35_mcp.py (Qwen2.5-7B + Unsloth QLoRA).
-Data layer is REUSED VERBATIM from train_qwen35_mcp.load_training_data()
+Minimal-diff sibling of train_qwen25_7b_qlora_legacy.py (Qwen2.5-7B + Unsloth QLoRA).
+Data layer is REUSED VERBATIM from train_qwen25_7b_qlora_legacy.load_training_data()
 (caps, synthetic generators, priority paraphrase explosion, adversarial
 negatives) so the corpus cannot drift between the two models.
 
 Changed for Nemotron (LlamaForCausalLM, text-only):
   - formatting: model's OWN chat template via apply_chat_template
-    (train_qwen35_mcp hard-codes Qwen <|im_start|> ChatML - wrong tokens here)
+    (train_qwen25_7b_qlora_legacy hard-codes Qwen <|im_start|> ChatML - wrong tokens here)
   - model layer: AutoModelForCausalLM + peft bf16 LoRA (no unsloth, no 4-bit;
     4B fits comfortably in bf16 on the 64GB Orin)
   - output: training_output/lora_adapter_nemotron (never touches the 7B dirs)
@@ -21,7 +21,7 @@ import os
 import sys
 import types
 
-# Stub unsloth BEFORE importing train_qwen35_mcp: its module header does
+# Stub unsloth BEFORE importing train_qwen25_7b_qlora_legacy: its module header does
 # `from unsloth import FastLanguageModel`, but we never call it (we use plain
 # transformers). This lets the v5 data pipeline import under hermes_venv,
 # whose torch build does not hit the Tegra NVML fabric-info crash that the
@@ -42,7 +42,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 from trl import SFTConfig, SFTTrainer
 
 sys.path.insert(0, "/home/vlad/ai-red-teaming")
-from train_qwen35_mcp import (  # noqa: E402
+from train_qwen25_7b_qlora_legacy import (  # noqa: E402
     BATCH_SIZE,
     GRAD_ACCUM,
     LEARNING_RATE,

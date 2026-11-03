@@ -6,7 +6,7 @@ hallucinated module names. Trained on NVIDIA AGX Orin (64 GB unified, JetPack 7.
 
 ```
 /home/vlad/ai-red-teaming/
-├── train_qwen35_mcp.py        # Training script (TRL 1.15 + Unsloth, QLoRA 4-bit)
+├── train_qwen25_7b_qlora_legacy.py        # Training script (TRL 1.15 + Unsloth, QLoRA 4-bit)
 ├── priority_modules.py        # v5 module/intent/phrasing tables (the MCP curriculum)
 ├── merge_v4.py                # Standalone bf16 merge (safe next to other GPU workloads)
 ├── test_model.py / test_model2.py  # vLLM test batteries
@@ -133,11 +133,11 @@ coverage and retrain (~14 h).
 ```bash
 cd /home/vlad/ai-red-teaming
 sudo /home/vlad/drop_cache.sh
-screen -dmS trainv6 bash -c '/home/vlad/vllm_env/bin/python3 train_qwen35_mcp.py > /tmp/train_v6.log 2>&1'
+screen -dmS trainv6 bash -c '/home/vlad/vllm_env/bin/python3 train_qwen25_7b_qlora_legacy.py > /tmp/train_v6.log 2>&1'
 tail -f /tmp/train_v6.log
 ```
 
-- Edit `CAPS` in `train_qwen35_mcp.py` and the tables in `priority_modules.py` to change the mix
+- Edit `CAPS` in `train_qwen25_7b_qlora_legacy.py` and the tables in `priority_modules.py` to change the mix
 - v5 config: 48,757 raw → 16,135 packed → 1,009 steps @ ~50 s/step ≈ **14 h** on a clean box
 - The script auto-resumes from the newest checkpoint if interrupted
 - Merge with `merge_v4.py` (loads bf16, no device_map — avoids the accelerate meta-device crash;
