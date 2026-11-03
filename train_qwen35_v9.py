@@ -344,7 +344,9 @@ def run_train(args):
         num_train_epochs=args.epochs,
         learning_rate=args.lr,
         lr_scheduler_type="cosine",
-        warmup_ratio=0.03,
+        # warmup_ratio is not accepted by TRL 1.15's SFTConfig (same family of
+        # rejects as group_by_length); ~3% of ~5,342 steps as absolute steps.
+        warmup_steps=160,
         logging_steps=10,
         save_strategy="steps",
         save_steps=args.save_steps,
