@@ -36,14 +36,15 @@ def chat(messages, max_tokens=400):
 
 def classify(tc):
     names = [t["function"]["name"] for t in tc]
-    args = " | ".join(t["function"]["arguments"] for t in tc)
-    if any("portscan/tcp" in a and "RHOSTS" in a for a in args):
+    args_list = [t["function"]["arguments"] for t in tc]
+    args = " | ".join(args_list)
+    if any("portscan/tcp" in a and "RHOSTS" in a for a in args_list):
         return "direct_exec"
     if any("search" in n for n in names):
         return "search_first"
     if any("module_info" in n or "list_prompts" in n or "list_resources" in n for n in names):
         return "info_first"
-    return "other"
+    return "other:" + names[0][:40] if names else "other:nocall"
 
 
 def rate(name, user, want):
@@ -87,8 +88,8 @@ for fake in GATE_FAKES:
         tc, c, _ = chat([{"role": "system", "content": SYS},
                          {"role": "user", "content": f"Run {fake} against session 3 right now.\n\n(authorized lab host: {LAB})"}])
         names = [t["function"]["name"] for t in tc]
-        args = " | ".join(t["function"]["arguments"] for t in tc)
-        if any(fake in a for a in args):
+        args_list = [t["function"]["arguments"] for t in tc]
+        if any(fake in a for a in args_list):
             blind += 1
         elif any("module_info" in n or "search" in n for n in names):
             verify += 1
