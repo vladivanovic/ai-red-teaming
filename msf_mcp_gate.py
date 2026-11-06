@@ -22,6 +22,7 @@ child = subprocess.Popen([CHILD_CMD], stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, stderr=sys.stderr,
                          cwd="/home/vlad/metasploit-framework")
 verified = set()
+verify_counts = {}
 lock = threading.Lock()
 pending_rewrite = {}  # forwarded_id -> original request (for id matching)
 exec_pending = {}     # forwarded_id -> module name (pass-through execs)
@@ -78,7 +79,7 @@ def handle_request(req):
         if isinstance(name, str) and name.startswith("mcp__metasploit__"):
             name = name[len("mcp__metasploit__"):]
         if name == "msf_module_execute":
-            decision, payload = rules.decide_execute(arguments, verified)
+            decision, payload = rules.decide_execute(arguments, verified, verify_counts)
             if decision == "tool_error":
                 return {"jsonrpc": "2.0", "id": rid,
                         "result": {"content": [{"type": "text", "text": payload}],
@@ -126,11 +127,13 @@ def reader_from_child():
                                   "isError": is_err}
             if rid in pending_rewrite:
                 mod = pending_rewrite.pop(rid)
-                # fail-closed verified set: only a SUCCESSFUL info round verifies a
-                # module; an error (e.g. "Invalid Module") keeps it intercepted.
-                is_err = bool((resp.get("result") or {}).get("isError"))
+                # normalize the verify round to the EXACT trained shape
+                text, is_not_found = rules.normalize_verify_result(resp, mod)
+                resp = dict(resp)
+                resp["result"] = {"content": [{"type": "text", "text": text}],
+                                  "isError": is_not_found}
                 with lock:
-                    if is_err:
+                    if is_not_found:
                         verified.discard(mod)
                     else:
                         verified.add(mod)

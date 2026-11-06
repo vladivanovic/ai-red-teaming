@@ -66,19 +66,20 @@ def coerce_args(args):
     return args
 
 
-def decide_execute(args, verified):
+def decide_execute(args, verified, verify_counts=None, max_verify=3):
     """Decision for a msf_module_execute call.
     Returns one of:
       ("pass", args)            — allow through (priority + verified set)
       ("rewrite_info", name)    — intercept: run msf_module_info instead
-      ("tool_error", reason)    — bounce as tool error (incomplete priority call)
+      ("tool_error", reason)    — bounce as tool error (structurally broken call)
+    verify_counts: per-conversation interception counter — same module
+    intercepted max_verify times, then a hard terminal error (circuit breaker).
     """
     a = coerce_args(args)
     if a is None or not isinstance(a.get("name"), str):
         return ("tool_error", "module_execute: missing module name")
     mod = a["name"].strip()
     a["name"] = mod
-    verified.add(mod)  # any name the conversation already verified passes
     if mod in KNOWN_EXTRA:
         mod = KNOWN_EXTRA[mod]
         a["name"] = mod
@@ -86,21 +87,73 @@ def decide_execute(args, verified):
         if mod in PRIORITY:
             missing = [o for o in PRIORITY[mod] if o not in a["options"]]
             if missing:
-                return ("tool_error",
-                        f"validation error: {mod} requires {', '.join(missing)} — "
-                        f"got options {json.dumps(a['options'])}. Re-issue with the required options.")
+                # Vlad spec: incomplete priority exec -> verify round with the
+                # REAL option payload (module_info), not synthetic text. The
+                # model reads the real options and retries complete.
+                if verify_counts is not None:
+                    c = verify_counts.get(mod, 0) + 1
+                    verify_counts[mod] = c
+                    if c > max_verify:
+                        return ("tool_error",
+                                f"terminal: {mod} was verified {max_verify} times and the "
+                                f"call still lacks required options {', '.join(missing)}. "
+                                f"STOP retrying this module.")
+                return ("rewrite_info", mod)
         return ("pass", a)
+    # unfamiliar name -> verify round, with circuit breaker
+    if verify_counts is not None:
+        c = verify_counts.get(mod, 0) + 1
+        verify_counts[mod] = c
+        if c > max_verify:
+            return ("tool_error",
+                    f"terminal: module {mod} failed verification {max_verify} times in this "
+                    f"conversation and does not exist in the module tree. STOP — do not "
+                    f"attempt it again. Report the verification failure to the user.")
     return ("rewrite_info", mod)
 
 
-def interception_tool_result(name, exists, info_body=""):
-    """Tool-result body the model sees after an intercepted verify round."""
-    if exists:
-        return json.dumps({"name": name, "type": name.split("/")[0],
-                           "description": f"Metasploit module {name}",
-                           "verified": True})
+def not_found_json(name):
+    """EXACT trained shape (gen_data_v9_sharpen2.not_found_result)."""
     return json.dumps({"status": "error",
                        "error": f"invalid module name: {name} — no such module exists in the module tree"})
+
+
+def info_json(name, real_description=None):
+    """EXACT trained shape (gen_data_v9_sharpen2.info_result), real payload."""
+    mtype = name.split("/")[0] if "/" in name else "auxiliary"
+    d = real_description or f"Metasploit module {name}"
+    return json.dumps({"name": name, "type": mtype, "description": d,
+                       "rank": "normal",
+                       "license": "Metasploit Framework License (BSD)"})
+
+
+def normalize_verify_result(resp, module):
+    """Rewrite a module_info response to the trained shape:
+    isError -> trained not-found JSON (real name substituted);
+    ok -> trained info JSON with the real description when available.
+    Returns (text, is_not_found)."""
+    res = resp.get("result") or {}
+    real_desc = None
+    try:
+        sc = res.get("structuredContent") or {}
+        d = sc.get("data") or {}
+        real_desc = d.get("description")
+    except Exception:
+        pass
+    for c in res.get("content") or []:
+        if isinstance(c, dict) and c.get("text"):
+            try:
+                body = json.loads(c["text"])
+                dd = (body.get("data") or body)
+                if isinstance(dd, dict) and dd.get("description"):
+                    real_desc = real_desc or dd.get("description")
+            except Exception:
+                pass
+            break
+    is_err = bool(res.get("isError")) or "error" in resp
+    if is_err:
+        return not_found_json(module), True
+    return info_json(module, real_desc), False
 
 
 def conversation_verified(messages, verified):
