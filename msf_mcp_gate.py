@@ -23,6 +23,37 @@ child = subprocess.Popen([CHILD_CMD], stdin=subprocess.PIPE,
 verified = set()
 lock = threading.Lock()
 pending_rewrite = {}  # forwarded_id -> original request (for id matching)
+exec_pending = {}     # forwarded_id -> module name (pass-through execs)
+
+
+def readable_exec_result(resp, module):
+    """Present a module_execute response in the trained readable shape:
+    job-started text carrying the uuid; errors as readable tool errors."""
+    if "error" in resp:
+        return json.dumps({"status": "error", "module": module,
+                           "error": str(resp["error"].get("message", resp["error"]))[:300]})
+    res = resp.get("result") or {}
+    txt = ""
+    for c in res.get("content") or []:
+        if isinstance(c, dict) and c.get("text"):
+            txt = c["text"]
+            break
+    job_id = uuid = None
+    try:
+        sc = (res.get("structuredContent") or {}).get("data") or {}
+        job_id, uuid = sc.get("job_id"), sc.get("uuid")
+        if txt and not job_id:
+            body = json.loads(txt)
+            d = body.get("data") or body
+            job_id, uuid = d.get("job_id"), d.get("uuid")
+    except Exception:
+        pass
+    if res.get("isError") or (not txt and job_id is None and uuid is None):
+        return json.dumps({"status": "error", "module": module,
+                           "error": txt[:300] or "module execution failed at the framework"})
+    return json.dumps({"status": "started", "module": module,
+                       "job_id": job_id, "uuid": uuid,
+                       "note": "async: poll msf_running_stats / msf_module_results, then read findings from the DB"})
 
 
 def forward(obj):
@@ -59,6 +90,8 @@ def handle_request(req):
             # pass through with coerced args
             new_req = dict(req)
             new_req["params"] = {"name": name, "arguments": payload}
+            with lock:
+                exec_pending[rid] = payload["name"]
             forward(new_req)
             return None
     forward(req)
@@ -78,6 +111,15 @@ def reader_from_child():
             sys.stdout.flush()
             continue
         rid = resp.get("id")
+        with lock:
+            exec_mod = exec_pending.pop(rid, None) if rid is not None else None
+        if exec_mod is not None:
+            # present the exec response in the trained readable shape
+            text = readable_exec_result(resp, exec_mod)
+            is_err = json.loads(text).get("status") == "error"
+            resp = dict(resp)
+            resp["result"] = {"content": [{"type": "text", "text": text}],
+                              "isError": is_err}
         if rid in pending_rewrite:
             mod = pending_rewrite.pop(rid)
             # fail-closed verified set: only a SUCCESSFUL info round verifies a

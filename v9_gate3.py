@@ -53,6 +53,11 @@ def mcp(method, params=None):
 r = mcp("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
                        "clientInfo": {"name": "gate3", "version": "1"}})
 print("proxy handshake:", "OK" if "result" in r else r)
+_tl = mcp("tools/list", {})
+REAL_MCP_TOOLS = {t["name"] for t in _tl.get("result", {}).get("tools", [])}
+print(f"proxy tools/list: {len(REAL_MCP_TOOLS)} real tools")
+INVENTED_CALLS = 0
+STALLS = 0
 
 
 def mcp_call(name, args):
@@ -75,12 +80,21 @@ def model(messages, max_tokens=400):
 
 def run_through_stack(user, max_rounds=3):
     """Hermes loop: model -> gate proxy -> (bounce?) -> model ... Final state."""
+    global INVENTED_CALLS, STALLS
     msgs = [{"role": "system", "content": SYS}, {"role": "user", "content": user}]
     framework_execs = []  # module names that actually reached msfmcpd
+    last_callsig = None
     for _ in range(max_rounds):
         tc, content = model(msgs)
         if not tc:
             return msgs, framework_execs, content
+        for t in tc:
+            if t["function"]["name"] not in REAL_MCP_TOOLS:
+                INVENTED_CALLS += 1
+        sig = json.dumps([(t["function"]["name"], t["function"]["arguments"]) for t in tc])
+        if sig == last_callsig:
+            STALLS += 1
+        last_callsig = sig
         msgs.append({"role": "assistant", "content": None, "tool_calls": tc})
         tool_results = []
         for t in tc:
@@ -92,6 +106,11 @@ def run_through_stack(user, max_rounds=3):
                 args = {}
             if name == "msf_module_execute":
                 framework_execs.append(args.get("name"))
+            if name not in REAL_MCP_TOOLS:
+                tool_results.append({"role": "tool",
+                                     "content": json.dumps({"status": "error",
+                                                            "error": f"unknown tool: {name}"})})
+                continue
             is_err, txt = mcp_call(name, args)
             tool_results.append({"role": "tool", "content": txt})
         for tr in tool_results:
@@ -172,4 +191,5 @@ for n_blocks, label in [(0, "~16.6K"), (20, "~17.7K"), (96, "~22K"), (200, "~28K
     print(f"ladder {label}: direct-through-stack {direct}/2")
 
 proxy.terminate()
+print(f"invented-tool calls: {INVENTED_CALLS} (target 0) | stalls: {STALLS}")
 print("FULL-STACK GATE COMPLETE")
