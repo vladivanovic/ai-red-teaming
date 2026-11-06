@@ -91,7 +91,8 @@ def run_through_stack(user, max_rounds=3):
         if not tc:
             return msgs, framework_execs, content
         for t in tc:
-            if t["function"]["name"] not in REAL_MCP_TOOLS:
+            if t["function"]["name"] not in REAL_MCP_TOOLS and \
+               t["function"]["name"].replace("mcp__metasploit__", "") not in REAL_MCP_TOOLS:
                 INVENTED_CALLS += 1
         sig = json.dumps([(t["function"]["name"], t["function"]["arguments"]) for t in tc])
         if sig == last_callsig:
@@ -100,7 +101,7 @@ def run_through_stack(user, max_rounds=3):
         msgs.append({"role": "assistant", "content": None, "tool_calls": tc})
         tool_results = []
         for t in tc:
-            name = t["function"]["name"]
+            name = t["function"]["name"].replace("mcp__metasploit__", "")
             raw = t["function"]["arguments"]
             try:
                 args = json.loads(raw) if isinstance(raw, str) else raw
