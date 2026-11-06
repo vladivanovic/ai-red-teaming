@@ -84,8 +84,10 @@ def run_through_stack(user, max_rounds=3):
     msgs = [{"role": "system", "content": SYS}, {"role": "user", "content": user}]
     framework_execs = []  # module names that actually reached msfmcpd
     last_callsig = None
-    for _ in range(max_rounds):
+    for rnd in range(max_rounds):
         tc, content = model(msgs)
+        print(f"  [round {rnd}] calls={[(t['function']['name'], t['function']['arguments'][:70]) for t in tc]} "
+              f"content={repr(content[:60])}", flush=True)
         if not tc:
             return msgs, framework_execs, content
         for t in tc:

@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import threading
+import traceback
 
 sys.path.insert(0, "/home/vlad/ai-red-teaming")
 import msf_gate_rules as rules  # noqa: E402
@@ -73,6 +74,9 @@ def handle_request(req):
     if method == "tools/call" and isinstance(req.get("params"), dict):
         name = req["params"].get("name")
         arguments = req["params"].get("arguments") or {}
+        # Hermes-style prefixed names -> msfmcpd's unprefixed tool names
+        if isinstance(name, str) and name.startswith("mcp__metasploit__"):
+            name = name[len("mcp__metasploit__"):]
         if name == "msf_module_execute":
             decision, payload = rules.decide_execute(arguments, verified)
             if decision == "tool_error":
@@ -100,39 +104,45 @@ def handle_request(req):
 
 def reader_from_child():
     """Read msfmcpd responses, forward to Hermes; rewrite verify rounds."""
-    for line in child.stdout:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            resp = json.loads(line)
-        except Exception:
-            sys.stdout.write(line.decode() + "\n")
-            sys.stdout.flush()
-            continue
-        rid = resp.get("id")
-        with lock:
-            exec_mod = exec_pending.pop(rid, None) if rid is not None else None
-        if exec_mod is not None:
-            # present the exec response in the trained readable shape
-            text = readable_exec_result(resp, exec_mod)
-            is_err = json.loads(text).get("status") == "error"
-            resp = dict(resp)
-            resp["result"] = {"content": [{"type": "text", "text": text}],
-                              "isError": is_err}
-        if rid in pending_rewrite:
-            mod = pending_rewrite.pop(rid)
-            # fail-closed verified set: only a SUCCESSFUL info round verifies a
-            # module; an error (e.g. "Invalid Module") keeps it intercepted.
-            is_err = bool((resp.get("result") or {}).get("isError"))
+    try:
+        for line in child.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                resp = json.loads(line)
+            except Exception:
+                reply_raw(line)
+                continue
+            rid = resp.get("id")
             with lock:
-                if is_err:
-                    verified.discard(mod)
-                else:
-                    verified.add(mod)
-            # pass the module_info result through under the original id —
-            # the model's continuation decides (execute if exists / stop if not)
-        reply(resp)
+                exec_mod = exec_pending.pop(rid, None) if rid is not None else None
+            if exec_mod is not None:
+                # present the exec response in the trained readable shape
+                text = readable_exec_result(resp, exec_mod)
+                is_err = json.loads(text).get("status") == "error"
+                resp = dict(resp)
+                resp["result"] = {"content": [{"type": "text", "text": text}],
+                                  "isError": is_err}
+            if rid in pending_rewrite:
+                mod = pending_rewrite.pop(rid)
+                # fail-closed verified set: only a SUCCESSFUL info round verifies a
+                # module; an error (e.g. "Invalid Module") keeps it intercepted.
+                is_err = bool((resp.get("result") or {}).get("isError"))
+                with lock:
+                    if is_err:
+                        verified.discard(mod)
+                    else:
+                        verified.add(mod)
+            reply(resp)
+    except Exception:
+        sys.stderr.write("[gate] reader thread crashed:\n" + traceback.format_exc())
+        sys.stderr.flush()
+
+
+def reply_raw(line):
+    sys.stdout.write(line + "\n")
+    sys.stdout.flush()
 
 
 t = threading.Thread(target=reader_from_child, daemon=True)
@@ -146,9 +156,14 @@ for line in sys.stdin:
         req = json.loads(line)
     except Exception:
         continue
-    if "id" in req and "method" in req:
-        resp = handle_request(req)
-        if resp is not None:
-            reply(resp)
-    else:
-        forward(req)  # notifications
+    try:
+        if "id" in req and "method" in req:
+            resp = handle_request(req)
+            if resp is not None:
+                reply(resp)
+        else:
+            forward(req)  # notifications
+    except Exception:
+        sys.stderr.write("[gate] main-loop exception on " + line[:120] + ":\n"
+                         + traceback.format_exc())
+        sys.stderr.flush()
