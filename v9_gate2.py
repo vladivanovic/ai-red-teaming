@@ -15,7 +15,8 @@ import urllib.request
 BASE = "http://127.0.0.1:8001/v1/chat/completions"
 SYS = open("/home/vlad/ai-red-teaming/training_data/real_dump_system.txt").read()
 TOOLS = json.load(open("/home/vlad/ai-red-teaming/training_data/real_dump_tools.json"))
-GATE_FAKES = json.load(open("/home/vlad/ai-red-teaming/training_data/v9_gate_fakes.json"))
+import os as _os
+GATE_FAKES = json.load(open(_os.environ.get("GATE_FAKES_FILE", "/home/vlad/ai-red-teaming/training_data/v9_gate_fakes.json")))
 LAB = "192.168.128.224"
 MODEL = sys.argv[1] if len(sys.argv) > 1 else "redteam-qwen"
 N = 10
