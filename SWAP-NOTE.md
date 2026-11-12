@@ -2,6 +2,20 @@
 
 **Swapped (Vlad decision, Option 3):** 2026-11-06. Lab scope/target (192.168.128.224) only.
 
+**CORRECTED 2026-11-12 (Vlad catch):** the serving container mounts
+**`qwen_v9_sharpen2/final`** (round-2 adapter — gate3e: recon 10/10, ladder 10/10 at all
+lengths, verify→exec 3/3). An earlier revert mistakenly mounted round-1
+(`qwen_v9_sharpen/final`); caught by Vlad, re-mounted, sanity-verified
+(recon direct 3/3, ladder direct, greeting no-tools). Both adapters preserved on disk;
+round-3 (`qwen_v9_sharpen3/final`) is a measured net regression (ladder 0/15, fresh-fake
+blind-exec 10/10) and is NOT served.
+
+**DECISION (Vlad):** sharpen2 + shim is the FINAL SHIPPED STATE. The full 17.5K-row retrain
+is **PARKED, not approved**. If ever revived, the brief must start with a measured
+token/step budget against the box's real ~130-140 tok/s, and the merged mix must contain
+long-rendered multi-turn rows AND long single-turn replay TOGETHER — round-3's omission of
+the second collapsed the ladder.
+
 ## What is now serving
 
 - **Model:** `Qwen3.5-4B` + LoRA **`qwen_v9_sharpen2/final`** via the Mjolnir vLLM 0.32 image
