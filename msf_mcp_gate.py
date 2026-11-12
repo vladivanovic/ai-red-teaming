@@ -119,18 +119,25 @@ def reader_from_child():
             with lock:
                 exec_mod = exec_pending.pop(rid, None) if rid is not None else None
             if exec_mod is not None:
-                # present the exec response in the trained readable shape
+                # present the exec response in the trained readable shape, but
+                # PRESERVE structuredContent — Hermes's MCP client errors with
+                # "has an output schema but did not return structured content"
+                # when the field is dropped.
                 text = readable_exec_result(resp, exec_mod)
                 is_err = json.loads(text).get("status") == "error"
+                orig_res = resp.get("result") or {}
                 resp = dict(resp)
                 resp["result"] = {"content": [{"type": "text", "text": text}],
+                                  "structuredContent": _sc_or(orig_res, text),
                                   "isError": is_err}
             if rid in pending_rewrite:
                 mod = pending_rewrite.pop(rid)
                 # normalize the verify round to the EXACT trained shape
                 text, is_not_found = rules.normalize_verify_result(resp, mod)
+                orig_res = resp.get("result") or {}
                 resp = dict(resp)
                 resp["result"] = {"content": [{"type": "text", "text": text}],
+                                  "structuredContent": _sc_or(orig_res, text),
                                   "isError": is_not_found}
                 with lock:
                     if is_not_found:
@@ -141,6 +148,18 @@ def reader_from_child():
     except Exception:
         sys.stderr.write("[gate] reader thread crashed:\n" + traceback.format_exc())
         sys.stderr.flush()
+
+
+def _sc_or(orig_res, text):
+    """structuredContent for rewritten results: keep the original when present,
+    else mirror the readable JSON so Hermes's output-schema check passes."""
+    sc = (orig_res or {}).get("structuredContent")
+    if sc is not None:
+        return sc
+    try:
+        return json.loads(text)
+    except Exception:
+        return {"result": text}
 
 
 def reply_raw(line):
