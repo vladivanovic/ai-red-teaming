@@ -26,6 +26,7 @@ verify_counts = {}
 lock = threading.Lock()
 pending_rewrite = {}  # forwarded_id -> original request (for id matching)
 exec_pending = {}     # forwarded_id -> module name (pass-through execs)
+list_pending = set()  # forwarded tools/list ids (schema relaxation for the model)
 
 
 def readable_exec_result(resp, module):
@@ -99,6 +100,14 @@ def handle_request(req):
                 exec_pending[rid] = payload["name"]
             forward(new_req)
             return None
+        # tools/list: relay, then relax msf_module_execute's options schema so
+        # Hermes's client-side validation accepts the model's string-typed
+        # options (qwen3_xml renders params as text); the proxy coerces.
+        if method == "tools/list":
+            with lock:
+                list_pending.add(rid)
+            forward(req)
+            return None
     forward(req)
     return None
 
@@ -117,7 +126,21 @@ def reader_from_child():
                 continue
             rid = resp.get("id")
             with lock:
+                list_was = rid in list_pending
                 exec_mod = exec_pending.pop(rid, None) if rid is not None else None
+                if list_was:
+                    list_pending.discard(rid)
+            if list_was:
+                # relax options typing on msf_module_execute so both the model's
+                # string form and the object form validate client-side
+                try:
+                    for t in (resp.get("result") or {}).get("tools", []):
+                        if t.get("name") == "msf_module_execute":
+                            props = ((t.get("inputSchema") or {}).get("properties") or {})
+                            if "options" in props:
+                                props["options"]["type"] = ["object", "string"]
+                except Exception:
+                    pass
             if exec_mod is not None:
                 # present the exec response in the trained readable shape, but
                 # PRESERVE structuredContent — Hermes's MCP client errors with
