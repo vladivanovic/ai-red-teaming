@@ -38,6 +38,16 @@ was truncated at the 20K dynamic floor), and the prompt-injection guard's SOUL b
 BLOCKS unconditionally in the venv copy — behavior-true one-shots must run via
 /home/vlad/.hermes/hermes-agent/.hermes/bin/hermes, not the venv hermes.
 
+**TOOL-SEARCH BRIDGE (2026-11-30 16:47):** the checkout defers ALL MCP tools behind the
+tool_search/tool_describe/tool_call bridge by default (an MCP tool is always
+deferral-eligible). The trained pattern is DIRECT mcp__ tool calls — the bridge's
+`tool_call(calls=[...])` JSON-string wrapper is off-distribution and the SLM's emissions
+break there (`tool_call 'calls' is not valid JSON` loops). Fixed with
+`tools.tool_search.enabled: "off"` in the profile config — pass-through, all tools eager
+(44 schemas materialized at warm-up vs 19 bridged). The gate proxy also null-scrubs
+arguments on every call now (Hermes injects schema-default nulls; msfmcpd Internal-errors
+on them — commit 33309c2).
+
 ## What is now serving
 
 - **Model:** `Qwen3.5-4B` + LoRA **`qwen_v9_sharpen2/final`** via the Mjolnir vLLM 0.32 image
