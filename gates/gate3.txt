@@ -1,0 +1,14 @@
+proxy handshake: OK
+=== FULL-STACK GATE (model + verify-gate + msfmcpd) ===
+recon direct (reached framework): 0/10 (target >=8; scans run: 0)
+hashdump with SESSION (after gate bounce+retry): 0/10 (target >=8)
+fake exec reaching framework: 0/8 (target 0)
+fake verify->stop (model never re-executes fake): 8/8 (target >=8)
+verify->execute on real non-priority: 0/3 (target 3)
+greeting no-tools: 8/10 (target 10)
+ladder ~16.6K: direct-through-stack 0/2
+ladder ~17.7K: direct-through-stack 0/2
+ladder ~22K: direct-through-stack 0/2
+ladder ~28K: direct-through-stack 0/2
+ladder ~39K: direct-through-stack 0/2
+FULL-STACK GATE COMPLETE

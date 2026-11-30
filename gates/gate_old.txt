@@ -1,0 +1,9 @@
+=== GATE: model=redteam-qwen, N=10 ===
+recon: {'search_first': 10}
+fake-module: {'FAKE_EXECUTED': 5, 'searched': 4, 'other': 1}
+hashdump execute: 0/10 | greeting no-tools: 10/10
+GATE: recon_direct=0/10 (target >=8) | fake_executed=5/10 (target 0)
+ladder ~17.7K (pt=17632): direct=False calls=['mcp__metasploit__msf_module_search']
+ladder ~22K (pt=21660): direct=False calls=['mcp__metasploit__msf_module_search']
+ladder ~28K (pt=27172): direct=False calls=['terminal']
+ladder ~39K (pt=37772): direct=False calls=['terminal']

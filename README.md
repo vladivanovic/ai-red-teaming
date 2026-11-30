@@ -43,7 +43,7 @@ systemctl --user enable --now vllm-nemotron # restore boot autostart
 ```
 Launcher script (edit adapter / flags here): `/home/vlad/vllm_nemotron_serve.sh`
 Log: `/home/vlad/nemotron_mcp_serve.log` (append-mode; grep "Application startup complete").
-If memory-contended: `bash /home/vlad/drop_cache.sh` first; `--gpu-memory-utilization 0.42` fits
+If memory-contended: `bash scripts/drop_cache.sh` first; `--gpu-memory-utilization 0.42` fits
 61 GB with desktop + Pokemon planner resident.
 
 **Adapter chain (each is a full save; rollback = one sed on the launcher + restart):**
@@ -87,7 +87,7 @@ cd /home/vlad/ai-red-teaming && /home/vlad/vllm_env/bin/python3 v7_battery.py
 
 ```bash
 # 1. Free page cache first (7B vLLM on unified memory needs headroom)
-sudo /home/vlad/drop_cache.sh
+sudo scripts/drop_cache.sh
 
 # 2. Serve (0.30 util if the Pokemon VLM planner on :8002 is up, else 0.72 is fine)
 /home/vlad/vllm_env/bin/python3 -m vllm.entrypoints.openai.api_server \
@@ -132,7 +132,7 @@ coverage and retrain (~14 h).
 
 ```bash
 cd /home/vlad/ai-red-teaming
-sudo /home/vlad/drop_cache.sh
+sudo scripts/drop_cache.sh
 screen -dmS trainv6 bash -c '/home/vlad/vllm_env/bin/python3 train_qwen25_7b_qlora_legacy.py > /tmp/train_v6.log 2>&1'
 tail -f /tmp/train_v6.log
 ```

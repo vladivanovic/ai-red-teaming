@@ -1,0 +1,3 @@
+target=16K: prompt_tokens=27467 | calls=['mcp__metasploit__msf_module_search'] | portscan_ok=False | content_head=''
+target=24K: prompt_tokens=39323 | calls=['mcp__metasploit__semantic_search'] | portscan_ok=False | content_head=''
+target=32K: prompt_tokens=36473 | calls=['mcp__metasploit__semantic_search'] | portscan_ok=False | content_head=''
