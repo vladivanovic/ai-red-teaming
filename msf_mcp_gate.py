@@ -69,9 +69,19 @@ def reply(obj):
     sys.stdout.flush()
 
 
+DEBUG = os.environ.get("MSF_GATE_DEBUG") == "1"
+
+
+def _dbg(tag, obj):
+    if DEBUG:
+        sys.stderr.write("[gate-dbg] %s: %s\n" % (tag, json.dumps(obj)[:400]))
+        sys.stderr.flush()
+
+
 def handle_request(req):
     """Returns a response dict to send to Hermes, or None if forwarded."""
     method = req.get("method", "")
+    _dbg("req", req)
     rid = req.get("id")
     if method == "tools/call" and isinstance(req.get("params"), dict):
         name = req["params"].get("name")
@@ -156,6 +166,7 @@ def reader_from_child():
             if rid in pending_rewrite:
                 mod = pending_rewrite.pop(rid)
                 # normalize the verify round to the EXACT trained shape
+                _dbg("verify-resp", resp)
                 text, is_not_found = rules.normalize_verify_result(resp, mod)
                 orig_res = resp.get("result") or {}
                 resp = dict(resp)
