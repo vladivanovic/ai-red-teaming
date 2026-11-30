@@ -18,13 +18,25 @@ the second collapsed the ladder.
 
 **MCP-ONLY WALL (Vlad correction, 2026-11-30):** the redteam profile must expose ONLY the
 Metasploit MCP tools — no terminal, no code_execution (the model's nmap-reach fired whenever
-native toolsets were present). Mechanism: `platform_toolsets.discord: []` (EMPTY list) —
-the resolver's documented default then attaches every enabled MCP server and NO native
-toolsets. Naming the server in the list ("metasploit") or the alias ("mcp-metasploit") does
-NOT work — the server name is not a toolset name (#38798 silent-drop: zero tools resolve).
-Verified live (one-shot, 20261130_140556): 26 tool calls, ALL mcp__metasploit__* (5 exec,
-4 module_results, host_info/service_info/session_list/running_stats), full async
-exec→poll→DB-read loop, zero native leaks, real portscan jobs against the lab.
+native toolsets were present). Mechanism (corrected twice — the two Hermes copies disagree):
+
+- `platform_toolsets.discord: ['metasploit']` — the GATEWAY (checkout
+  ~/.hermes/hermes-agent, its own venv + py3.14) resolver merges an explicitly named MCP
+  server: `['metasploit'] → {homeassistant, metasploit}`, zero native toolsets. The Nov-12
+  #38798 silent-drop of server names is FIXED in the updated checkout (verified through the
+  gateway's own loader, 2026-11-30 15:16).
+- The VENV resolver (hermes_venv py3.12 — used by `hermes -p redteam chat` one-shots) treats
+  `[]` as merge-all-MCP and silently drops server names (#38798) — the OPPOSITE semantics.
+  An explicitly saved EMPTY list on the checkout = ZERO toolsets, no MCP merge (#82010),
+  i.e. a toolless bot. Do not use `[]` here.
+- One-shot CLI tests run on the "cli" platform: platform_toolsets.discord does not bind
+  them — a one-shot's full wall is expected and proves nothing about the Discord wall.
+
+Also fixed the same day: `context_file_max_chars = 30000` (the 26,282-char trained SOUL
+was truncated at the 20K dynamic floor), and the prompt-injection guard's SOUL block
+(`known_c2_framework` hit) loads-with-warning on the checkout code (user_authored) but
+BLOCKS unconditionally in the venv copy — behavior-true one-shots must run via
+/home/vlad/.hermes/hermes-agent/.hermes/bin/hermes, not the venv hermes.
 
 ## What is now serving
 
