@@ -69,11 +69,15 @@ def reply(obj):
     sys.stdout.flush()
 
 
-DEBUG = os.environ.get("MSF_GATE_DEBUG") == "1"
+DEBUG = os.environ.get("MSF_GATE_DEBUG") == "1" or os.path.exists("/tmp/msf_gate_debug")
+_dbg_log = open("/tmp/msf_gate_debug.log", "a") if os.path.exists("/tmp/msf_gate_debug") else None
 
 
 def _dbg(tag, obj):
-    if DEBUG:
+    if _dbg_log is not None:
+        _dbg_log.write("[gate-dbg] %s: %s\n" % (tag, json.dumps(obj)[:500]))
+        _dbg_log.flush()
+    elif DEBUG:
         sys.stderr.write("[gate-dbg] %s: %s\n" % (tag, json.dumps(obj)[:400]))
         sys.stderr.flush()
 
