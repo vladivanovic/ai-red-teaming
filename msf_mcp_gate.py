@@ -85,11 +85,18 @@ def _dbg(tag, obj):
 def _sanitize_args(req):
     """Hermes injects schema-default null-valued keys into tools/call arguments
     (e.g. msf_module_results gets {uuid: ..., name: null, type: null, session: null});
-    msfmcpd throws Internal error on the nils. Drop null-valued keys on EVERY call —
-    required keys survive, optional nils are meaningless to Metasploit."""
+    msfmcpd throws Internal error on the nils. The SLM also fills unknown optional
+    filters with the literal STRING "None"/"null" (service_info/note_info saw
+    names/ports/protocol/type = "None") which msfmcpd rejects as Invalid params.
+    Drop both on EVERY call — required keys survive, null-ish optionals are
+    meaningless to Metasploit."""
     params = req.get("params")
     if isinstance(params, dict) and isinstance(params.get("arguments"), dict):
-        params["arguments"] = {k: v for k, v in params["arguments"].items() if v is not None}
+        params["arguments"] = {
+            k: v for k, v in params["arguments"].items()
+            if v is not None
+            and not (isinstance(v, str) and v.strip().lower() in ("none", "null"))
+        }
 
 
 def handle_request(req):
