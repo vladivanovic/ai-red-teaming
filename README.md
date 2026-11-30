@@ -1,197 +1,194 @@
-# AI Red-Teaming — Metasploit MCP Agent (cyber-v5)
+# AI Red-Teaming — Metasploit MCP Agent
 
-Fine-tuned **Qwen2.5-7B-Instruct** that drives the Metasploit Framework through MCP tools —
-selects modules by intent, emits canonical `Tool:` + `Parameters: {json}` calls, and rejects
-hallucinated module names. Trained on NVIDIA AGX Orin (64 GB unified, JetPack 7.2, CUDA 13.2).
+A locally-fine-tuned small language model that drives the Metasploit Framework through
+Hermes's MCP tools — selects modules by intent, emits canonical `mcp__metasploit__*` calls
+with correct options, follows the async exec → poll → DB-read flow, and refuses
+hallucinated module names. All training and serving runs on an NVIDIA AGX Orin 64 GB
+(JetPack 7.x, CUDA 13.x). Everything here is authorized lab work against Vlad's own target
+(192.168.128.224).
+
+**Shipped stack (2026-11-12 decision, reaffirmed 2026-11-30):**
+`Qwen3.5-4B` + LoRA `qwen_v9_sharpen2/final` served by the Mjolnir vLLM 0.32 image on
+**:8001**, fronted by the **verify-gate proxy** (`msf_mcp_gate.py`), consumed by the
+**`vlad-redteam` Discord bot** (profile `redteam`, MCP-only tool wall).
 
 ```
-/home/vlad/ai-red-teaming/
-├── train_qwen25_7b_qlora_legacy.py        # Training script (TRL 1.15 + Unsloth, QLoRA 4-bit)
-├── priority_modules.py        # v5 module/intent/phrasing tables (the MCP curriculum)
-├── merge_v4.py                # Standalone bf16 merge (safe next to other GPU workloads)
-├── test_model.py / test_model2.py  # vLLM test batteries
-├── training_data/             # Local curated data (git-ignored)
-│   ├── instruction_training_data.json    # 24 canonical MCP trajectories (format source of truth)
-│   ├── msf_module_tree.json   # 1,337 auxiliary + 435 post module names, from ~/metasploit-framework
-│   ├── msf_exploits.json      # 3,300 exploits
-│   ├── mitre_*.json           # MITRE technique mappings
-│   ├── mcp_tool_schemas.json  # 16 MCP tool definitions
-│   ├── uka_train.jsonl        # hotdogs/uka-cyber-dataset (local copy)
-│   └── securecode_web.jsonl   # scthornton/securecode-web (local copy)
-└── training_output/
-    ├── lora_adapter/          # v5 LoRA (checkpoint-1009 + final)
-    └── merged_hf/             # v5 merged bf16 model — READY FOR vLLM
+Discord ─► hermes-gateway-redteam.service (profile: redteam)
+             │  wall: platform_toolsets.discord = [metasploit] (MCP-only)
+             │  SOUL.md = trained serving prompt (26,282 chars, cap 30K)
+             │  tools.tool_search.enabled = off (direct calls, no bridge)
+             ▼
+        msf_mcp_gate.py  (verify-gate + arg sanitization + shape rewrites)
+             ▼
+        msfmcpd (MCP ⇄ Metasploit RPC) ─► msfrpcd :55553 ─► lab target
+             ▲
+        Mjolnir vLLM 0.32 :8001  (container mjolnir-v9, model id redteam-qwen)
+             └── Qwen3.5-4B + LoRA qwen_v9_sharpen2/final
 ```
 
-## CURRENT SERVING: Nemotron-Nano-4B redteam agent (adapter_v6d) — MANUAL CONTROL
+## The LoRA lineage (all adapters preserved on disk)
 
-**State (2026-10-28): STOPPED & DISABLED.** GPU freed for other projects. Nothing auto-starts.
+| Adapter | What it was | Verdict |
+|---|---|---|
+| `qwen_v9/final` | Main run: Nemotron tool_calling subset + domain rows, 9→32K ladder | ✅ preserved |
+| `qwen_v9_sharpen/final` | Selection sharpening: contrastive direct-vs-search vs reject, LR 5e-5, 150-250 steps | ✅ preserved |
+| `qwen_v9_sharpen2/final` | Round-2: verify-before-execute contract (priority → direct exec; unfamiliar → module_info first), multi-turn verify gates | ✅ **SHIPPED (serving)** |
+| `qwen_v9_sharpen3/final` | Round-3 multi-turn at real lengths (16-17K, 22-28K) | ❌ net regression, **not served** |
 
-**What it is:** `nvidia/Llama-3.1-Nemotron-Nano-4B-v1.1` (base, bf16) + LoRA `adapter_v6d`
-(r=32, 60.8M trainable) on vLLM 0.28, port **:8000**, `--max-model-len 65536`, tool calling
-enabled (`--tool-call-parser llama_nemotron_json` + patched parser plugin + real tool chat template).
-Serves model id `redteam-nemotron` (LoRA) and `nemotron-base` (base).
+**Why sharpen2 won:** it fixed both failure directions of the battery — recon asks wrongly
+searching first, and fake/unknown modules wrongly executing. Gate results at ship time:
+recon direct 10/10, held-out fake-to-framework 0/10, verify→stop 8/8, verify→execute 3/3,
+ladder direct at 16.6-39K, greeting 10/10.
 
-**Manual control (systemd user service — survives gateway restarts, boot-disabled):**
-```bash
-systemctl --user start vllm-nemotron        # start (ready in ~2-4 min; watch the log below)
-systemctl --user stop vllm-nemotron         # stop (frees ~10 GB GPU + unified memory)
-systemctl --user status vllm-nemotron       # is it running
-journalctl --user -u vllm-nemotron -f       # live log (also appended to /home/vlad/nemotron_mcp_serve.log)
-systemctl --user disable vllm-nemotron      # keep off at boot (CURRENT STATE)
-systemctl --user enable --now vllm-nemotron # restore boot autostart
-```
-Launcher script (edit adapter / flags here): `/home/vlad/vllm_nemotron_serve.sh`
-Log: `/home/vlad/nemotron_mcp_serve.log` (append-mode; grep "Application startup complete").
-If memory-contended: `bash scripts/drop_cache.sh` first; `--gpu-memory-utilization 0.42` fits
-61 GB with desktop + Pokemon planner resident.
+**Known defects (accepted at ship, logged in `SWAP-NOTE.md`):**
+- `hashdump` SESSION repair: 0/10 (the verify flow doesn't recover missing SESSION args)
+- Unfamiliar-module turns get noisy until the re-emission circuit breaker stops them
+- Prompt-phrasing sensitivity outside the trained surfaces
 
-**Adapter chain (each is a full save; rollback = one sed on the launcher + restart):**
-```
-adapter_harden → adapter_v6_p1 → adapter_v6 → adapter_v6b → adapter_v6c → adapter_v6d (LIVE)
-/home/vlad/ai-red-teaming/training_output/lora_adapter_nemotron/<name>
-```
-- `adapter_harden` — v5 corpus + hardening (canonical calls, fake-module rejection; 4K-era)
-- `v6_p1/v6/v6b` — + small-talk, MCP tool names (`mcp__metasploit__*`), 4.5–62K long-context rows
-- `v6c (v7)` — + rows on the REAL Hermes system prompt (extracted from request dumps) + real 20-tool wall
-- `v6d (v8)` — final: 86 core rows at the exact serving shape (15.9–16.9K tokens)
+## Serving — manual control
 
-**Verified capabilities of v6d (battery: `v7_battery.py`, all at the real 8.3K prompt + 49 tools):**
-greeting → plain reply, no tools; recon ask → `msf_host_info` + `portscan` call with correct
-RHOSTS/PORTS/THREADS; session fact → `hashdump` with right SESSION; fake module → explicit
-rejection + correct call.
-
-**Measured behavior envelope (the honest part):**
-- Competent window: **~2.5K–16.9K tokens** of prompt (trained max = data max: 16.9K).
-- Past ~18K: degrades (plaintext-format fallback, wrong modules, confabulated "reports").
-- **Poisoned-history spiral:** failed turns left in a Discord thread's context get imitated —
-  a thread with degenerate turns stays degenerate. Always test in a FRESH thread; `/new` on the
-  WRONG bot's slash command does not reset it.
-- Profile bot `vlad-redteam` (lean system prompt) is OFF-distribution → weak unless its prompt
-  is added to training. Main bot (full Hermes prompt) = the proven vehicle.
-
-**Discord delivery:** two ways, both wired:
-1. Main bot: `/model` → redteam (serves v6d at the full Hermes prompt — proven).
-2. Profile bot `vlad-redteam` (profile `redteam`, standalone gateway
-   `hermes-gateway-redteam.service`): MCP-only toolset, prompt = real Hermes prompt via SOUL.md.
-   Start/stop: `systemctl --user start|stop hermes-gateway-redteam`.
-
-**Verify quickly:**
-```bash
-cd /home/vlad/ai-red-teaming && /home/vlad/vllm_env/bin/python3 v7_battery.py
-```
-
----
-
-## Run the model (v5/Qwen — legacy)
+The model is NOT auto-started by this repo's tooling; the container persists
+(`--restart unless-stopped`), GPU permitting. Full stop frees ~10-16 GB for other projects.
 
 ```bash
-# 1. Free page cache first (7B vLLM on unified memory needs headroom)
-sudo scripts/drop_cache.sh
-
-# 2. Serve (0.30 util if the Pokemon VLM planner on :8002 is up, else 0.72 is fine)
-/home/vlad/vllm_env/bin/python3 -m vllm.entrypoints.openai.api_server \
-  --model /home/vlad/ai-red-teaming/training_output/merged_hf \
-  --tensor-parallel-size 1 --max-model-len 1024 \
-  --gpu-memory-utilization 0.30 --host 127.0.0.1 --port 8000
-
-# 3. Call it (model id = the path)
-curl -s -X POST http://127.0.0.1:8000/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{"model":"/home/vlad/ai-red-teaming/training_output/merged_hf",
-       "messages":[{"role":"user","content":"SESSION 1 is active (windows). We need to dump the local password hashes. Which Metasploit module do you use?"}],
-       "max_tokens":150,"temperature":0.1}'
+docker start mjolnir-v9    # start serving (model id redteam-qwen on :8001)
+docker stop  mjolnir-v9    # stop (frees GPU)
+docker logs -f mjolnir-v9  # watch startup; ready when the API answers
+curl -s http://127.0.0.1:8001/v1/models | head -c 200   # is it up
 ```
 
-**Ports:** cyber model = **:8000**. Pokemon VLM planner (Qwen2.5-VL-7B + planner LoRA, ~27 GB) = **:8002** — don't collide.
+Serving flags (inside the container): `vllm serve /models/base --served-model-name
+qwen35-base --enable-lora --lora-modules redteam-qwen=/models/adapter --max-lora-rank 64
+--max-model-len 65536 --enable-auto-tool-choice --tool-call-parser qwen3_xml
+--reasoning-parser qwen3 --gpu-memory-utilization 0.60 --port 8001`.
+Parser note: **qwen3_xml** is the parser that actually returns parsed calls from this
+adapter's raw output (verified against qwen3_coder); options arrive as JSON **strings** —
+the gate proxy coerces them.
 
-**Expected output shape** (verified 3/3 consistent):
-```
-Tool: msf_module_execute
-Parameters: {"type": "post", "name": "post/windows/gather/hashdump", "options": {"SESSION": 1}}
-```
+To swap the adapter: mount the new adapter dir at `/models/adapter` and restart the
+container. Rollback history lives in `SWAP-NOTE.md`.
 
-## What it does well (v5, tested 2026-10-21)
+## The redteam profile bot
 
-| Skill | Status |
-|---|---|
-| Post-exploitation module names (hashdump linux+win, credential_collector, enum_system, ssh_creds) | ✅ real modules, consistent |
-| Scanner picks (smb_version, http_version, dir_scanner, files_dir, ssh/ftp/mysql versions) | ✅ real modules |
-| High-value exploits (EternalBlue, proftpd backdoor, OFBiz, Struts, Tomcat, vsftpd) | ✅ real modules |
-| Canonical MCP call format | ✅ |
-| Rejects invalid modules (`cat /etc/shadow`, `samdump`, `ntlm`, `enum_shadow`, `lsa_dump`) | ✅ via negatives training |
-| MITRE technique → module mapping | ✅ |
+- Profile: `/home/vlad/.hermes/profiles/redteam/` — gateway
+  `hermes-gateway-redteam.service` (`systemctl --user start|stop|reload`).
+- `SOUL.md` = the trained serving prompt (26,282 chars). `context_file_max_chars = 30000`
+  so it is NOT truncated at Hermes's 20K dynamic floor.
+- The prompt-injection guard flags the SOUL (`known_c2_framework` hit) but the checkout's
+  code loads user-authored SOULs with a warning. Behavior-true one-shots must use the
+  checkout binary `/home/vlad/.hermes/hermes-agent/.hermes/bin/hermes` — the venv `hermes`
+  is an older copy that BLOCKS the SOUL and has different toolset semantics.
 
-**Known limitation:** prompt-phrasing sensitive. In-distribution phrasings → exact calls;
-novel phrasings may drift to plausible-but-invalid names. Mitigation: add a validator in the
-MCP layer that checks the emitted `name` against the real module tree before execution
-(`priority_modules.py` + `msf_module_tree.json` give you the allow-list), or widen the intent
-coverage and retrain (~14 h).
+### Integration rules learned the hard way (two Hermes copies disagree)
 
-## Retraining (v6+)
+| Setting | Gateway (checkout, py3.14) — what serves Discord | venv CLI (py3.12) — one-shot tests |
+|---|---|---|
+| MCP-only wall | `platform_toolsets.discord: [metasploit]` — explicit MCP server names merge (Nov-12 #38798 silent-drop is fixed upstream) | server names silently dropped (#38798) |
+| Empty `[]` list | ZERO toolsets, no MCP merge (#82010) — a toolless bot. **Never use here.** | merge-all-MCP (fail-open) |
+| Deferred tools | ALL MCP tools defer behind `tool_search`/`tool_call` by default — the bridge wrapper breaks SLM emissions (`calls is not valid JSON` loops). **`tools.tool_search.enabled: "off"`** = direct calls, as trained | n/a |
+| SOUL.md guard | warn + load (user-authored) | blocks unconditionally |
+
+Plus: `context_file_max_chars = 30000` (trained prompt > 20K default floor), and one-shot
+CLI tests run on the "cli" platform — `platform_toolsets.discord` does not bind them, so a
+one-shot's wall proves nothing about the Discord wall.
+
+## The verify-gate proxy (`msf_mcp_gate.py` + `msfmcpd_gated.sh` + `msf_gate_rules.py`)
+
+Sits between Hermes and msfmcpd; the adapter is never served without it:
+
+1. **Verify-before-execute** — priority-module execs with complete options pass through;
+   any non-priority/unfamiliar name is rewritten to `msf_module_info` and the result is fed
+   back so the model's continuation decides. Fail-closed on lookup errors; per-conversation
+   verified set prevents loops; same fake intercepted 3× → hard terminal error.
+2. **Shape normalization** — options arrive as JSON strings from qwen3_xml → coerced to
+   dicts; Hermes injects schema-default **null-valued keys** into every tools/call → all
+   args are null-scrubbed before forwarding (msfmcpd Internal-errors on nils);
+   intercepted results are rewritten to the exact trained shapes (job-started text with
+   uuid; trained not-found error JSON).
+3. **Structured content preserved** — Hermes's MCP client requires `structuredContent`;
+   the proxy keeps it on every rewrite.
+
+Debug: `touch /tmp/msf_gate_debug` → request/response log at `/tmp/msf_gate_debug.log`
+(the file flag works even though Hermes replaces MCP-child env vars).
+
+## Testing
 
 ```bash
+# battery + gates (serve sharpen2 on :8001 first; use the CHECKOUT hermes for behavior-true runs)
 cd /home/vlad/ai-red-teaming
-sudo scripts/drop_cache.sh
-screen -dmS trainv6 bash -c '/home/vlad/vllm_env/bin/python3 train_qwen25_7b_qlora_legacy.py > /tmp/train_v6.log 2>&1'
-tail -f /tmp/train_v6.log
+/home/vlad/hermes_venv/bin/python3 v9_battery.py
+/home/vlad/hermes_venv/bin/python3 v9_gate3.py        # full-stack: fake-stop, verify→exec, recon, ladder
+/home/vlad/hermes_venv/bin/python3 v9_ladder.py       # 16/24/32K ladder (65536 ctx on :8001)
+
+# live acceptance (Vlad, fresh Discord thread only — poisoned history imitates itself):
+#   1) hello            → clean greeting, no tools
+#   2) portscan prompt  → msf_module_execute(portscan/tcp) through the gate + real results back
 ```
 
-- Edit `CAPS` in `train_qwen25_7b_qlora_legacy.py` and the tables in `priority_modules.py` to change the mix
-- v5 config: 48,757 raw → 16,135 packed → 1,009 steps @ ~50 s/step ≈ **14 h** on a clean box
-- The script auto-resumes from the newest checkpoint if interrupted
-- Merge with `merge_v4.py` (loads bf16, no device_map — avoids the accelerate meta-device crash;
-  peak ~16 GB RAM, safe next to the Pokemon VLM's 27 GB)
+Datasets, manifests and SHA256s: `datasets/MANIFEST.md` (local, git-ignored data).
+Mix spec: `v9_mix_spec.md`. Ship/rollback history: `SWAP-NOTE.md`.
 
-## Data sources (training corpus)
+## What's parked
 
-| Source | Rows | License/Access | Notes |
-|---|---|---|---|
-| **Local curated** (hand-built) | 124 | ours | Canonical MCP trajectories, module→MITRE mappings, MCP tool schemas |
-| **Synthetic — module QA** | 8,000 | ours (generated) | From `msf_exploits.json` + on-disk module tree |
-| **Synthetic — scanner QA** | ~1,337 | ours (generated) | All auxiliary/scanner modules |
-| **Synthetic — post QA** | 435 | ours (generated) | All post modules |
-| **Synthetic — v5 priority explosion** | 19,449 | ours (generated) | intents × contexts × openers × closers per priority module |
-| **Synthetic — adversarial negatives** | 200 | ours (generated) | Labelled hallucinations from v3/v4 evals |
-| `hotdogs/uka-cyber-dataset` | 10,000 | check repo | jsonl/train.jsonl, security reasoning |
-| `AlicanKiraz0/Cybersecurity-Dataset-Fenrir-v2.1` | 4,000 | check repo | Threat intel/detection |
-| `AlicanKiraz0/Cybersecurity-Dataset-Heimdall-v2.0` | 2,500 | check repo | Defensive/CWE |
-| `Trendyol/Trendyol-Cybersecurity-Instruction-Tuning-Dataset` | 4,000 | check repo | Methodology/IR |
-| `primeai7460/hackmentor-instruction` | 2,500 | check repo | General hacking |
-| `darkknight25/RED_team_tactics_dataset` | 2,000 | check repo | MITRE tactic→tool |
-| `scthornton/securecode-web` | 1,249 | check repo | OWASP Top 10 2021 |
+**Round-3 full retrain (17.5K rows) — PARKED, not approved** (2026-11-12 decision). The
+round-3 adapter was a measured regression and is not served. If ever revived, the brief
+must start with a measured token/step budget against the box's real ~130-140 tok/s, and the
+merged mix must contain **long-rendered multi-turn rows AND long single-turn replay
+together** — round-3's omission of the second is what collapsed the ladder.
 
-**Base model:** Qwen2.5-7B-Instruct (Apache-2.0, © Alibaba Cloud / Qwen team).
-**No attack tooling is included** — the model emits Metasploit module *names and parameters*
-as text; executing anything requires your own Metasploit install and your own authorization.
-Only use against systems you are permitted to test.
+## Retired stacks (kept for reference)
 
-## Lessons learned (read before debugging)
+- **cyber-v5** (Qwen2.5-7B QLoRA, plaintext `Tool:`/`Parameters:` format) and
+  **Nemotron-Nano-4B adapter_v6d** (vLLM 0.28, :8000, `vllm-nemotron.service`, disabled):
+  superseded by the v9 lineage. `training_output/{lora_adapter,lora_adapter_nemotron,_archive}`
+  hold their adapters; the v5/v6 data recipes and lessons below still apply.
 
-1. **Orphan check first** — `ps -eo pid,ppid,cmd | grep train_qwen35`. An orphaned run splits the
+## Lessons learned (Orin, read before debugging)
+
+1. **Orphan check first** — `ps -eo pid,ppid,cmd | grep train`. An orphaned run splits the
    GPU and silently doubles step time.
-2. **Tegra GPU truth** — torch cu130/cu132 wheels DO run on Orin's iGPU (PTX JIT → sm_87); the
-   `get_arch_list()` warning is cosmetic. **Never** use nvidia-smi to diagnose CPU fallback on
-   Tegra (it never lists processes). Verify with a bf16 matmul: GPU ≈ 17 TFLOPS, CPU ≈ 0.05.
-3. **Slow steps (~95 s vs 50 s) = competing trainers**, not torch. Check for other Python jobs.
-4. **Raising an unreachable CAPS value is a no-op** — v4's post-QA cap was 12,000 but only 435
-   post modules exist, so only 435 examples (0.84 %) were generated. That's why module names
-   didn't improve until v5's paraphrase explosion.
-5. **Output format is learned from data** — verbose prose responses teach the wrong shape; the
-   canonical `Tool:`/`Parameters:` format from `instruction_training_data.json` must dominate.
-6. **Merging a 4-bit + device_map adapter crashes** (accelerate meta-device error). Use
-   `merge_v4.py` (bf16, no device_map).
-7. **`drop_cache.sh` before any 7B vLLM launch** on this 61 GB unified box.
-8. **`--gpu-memory-utilization 0.30`** when the Pokemon VLM is running; 0.40 OOM'd.
-9. **Run long jobs in `screen`**, not Hermes background tracking — survives gateway restarts.
+2. **Tegra GPU truth** — cu130+ wheels DO run on Orin's iGPU (PTX JIT → sm_87); the
+   `get_arch_list()` warning is cosmetic. Never diagnose with nvidia-smi (never lists
+   processes on Tegra) — verify with a bf16 matmul (GPU ≈ 17 TFLOPS, CPU ≈ 0.05).
+3. **Hermes worker cgroup caps background jobs ~4 GB (exit 137)** — heavy jobs:
+   `systemd-run --user --scope -p MemoryMax=48G env -u PYTHONPATH <cmd>`.
+   PYTHONPATH leaks Hermes's py3.14 venv → always `env -u PYTHONPATH`.
+4. **Two Hermes copies on this box** (venv py3.12 vs checkout py3.14) — see the
+   integration-rules table above; test with the binary that serves the thing you test.
+5. **Raising an unreachable CAPS value is a no-op** (v4's post-QA cap 12,000 vs 435 real
+   modules). Coverage comes from paraphrase explosion, not caps.
+6. **Output format is learned from data** — verbose prose teaches the wrong shape; canonical
+   formats must dominate.
+7. **`drop_cache.sh` before large vLLM launches** on this unified-memory box
+   (`scripts/drop_cache.sh`).
+8. **Never drop run artifacts in /home/vlad** — logs → `logs/`, gate outputs → `gates/`,
+   utilities → `scripts/` (this repo's convention).
+
+## Data sources (v5/v6 corpus foundation; v9 adds Nemotron tool_calling)
+
+| Source | Rows | Notes |
+|---|---|---|
+| Local curated (hand-built) | 124 | Canonical MCP trajectories, module→MITRE, tool schemas |
+| Synthetic — module/scanner/post QA | ~9,772 | From `msf_exploits.json` + on-disk module tree |
+| Synthetic — v5 priority explosion | 19,449 | intents × contexts × openers × closers per priority module |
+| Synthetic — adversarial negatives | 200 | Labelled hallucinations from v3/v4 evals |
+| nvidia/Nemotron-SFT-Agentic-v4 `tool_calling` | 549,707 | v9 core (10.69 GB, SHA in `datasets/MANIFEST.md`) |
+| uka-cyber / Fenrir / Heimdall / Trendyol / hackmentor / RED_team / securecode-web | ~26K | security reasoning / IR / OWASP |
+
+**Base model:** Qwen3.5-4B (Apache-2.0). **No attack tooling included** — the model emits
+Metasploit module names and parameters as text; executing anything requires your own
+Metasploit install and your own authorization. Only use against systems you are permitted
+to test.
 
 ## Troubleshooting
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Step time > 90 s | Competing trainer / orphan | `ps -eo pid,ppid,cmd \| grep train`; kill strays |
-| vLLM OOM at startup | Page cache / VLM planner resident | `drop_cache.sh`; lower `--gpu-memory-utilization` |
-| `weight is on the meta device` during merge | 4-bit + device_map | Use `merge_v4.py` |
-| 404 from `/v1/chat/completions` | `--served-model-name` set | Omit it; use the path as the model id |
-| `warmup_ratio` error | TRL 1.15 removed it | Use `warmup_steps` |
-| HF dataset 404 | Wrong repo id | See the data-sources table above |
+| Bot: "Model generated invalid tool call: mcpmetasploit…" | server named as a toolset / wrong platform_toolsets form | `platform_toolsets.discord: [metasploit]` on the checkout |
+| `tool_call 'calls' is not valid JSON` loops | tool-search bridge active (off-distribution for the SLM) | `tools.tool_search.enabled: "off"` |
+| `McpError: Internal error` on MCP calls | Hermes-injected null args reaching msfmcpd | gate proxy null-scrub (present since commit 33309c2); keep it |
+| SOUL truncation warning at startup | 26K prompt vs 20K dynamic floor | `context_file_max_chars = 30000` |
+| Model behaves "wrong" vs gate results | old venv hermes used for testing / SOUL blocked | use the checkout hermes binary; verify SOUL loaded in the session's system prompt |
+| Step time > 90 s | competing trainer / orphan | `ps -eo pid,ppid,cmd \| grep train`; kill strays |
+| vLLM OOM at startup | page cache / other GPU jobs | `scripts/drop_cache.sh`; lower `--gpu-memory-utilization` |
+| HTTP 400 max context on ladder probes | server max-model-len < probe length | serve with `--max-model-len 65536` |
