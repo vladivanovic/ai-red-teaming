@@ -82,10 +82,21 @@ def _dbg(tag, obj):
         sys.stderr.flush()
 
 
+def _sanitize_args(req):
+    """Hermes injects schema-default null-valued keys into tools/call arguments
+    (e.g. msf_module_results gets {uuid: ..., name: null, type: null, session: null});
+    msfmcpd throws Internal error on the nils. Drop null-valued keys on EVERY call —
+    required keys survive, optional nils are meaningless to Metasploit."""
+    params = req.get("params")
+    if isinstance(params, dict) and isinstance(params.get("arguments"), dict):
+        params["arguments"] = {k: v for k, v in params["arguments"].items() if v is not None}
+
+
 def handle_request(req):
     """Returns a response dict to send to Hermes, or None if forwarded."""
     method = req.get("method", "")
     _dbg("req", req)
+    _sanitize_args(req)
     rid = req.get("id")
     if method == "tools/call" and isinstance(req.get("params"), dict):
         name = req["params"].get("name")
