@@ -16,6 +16,16 @@ token/step budget against the box's real ~130-140 tok/s, and the merged mix must
 long-rendered multi-turn rows AND long single-turn replay TOGETHER — round-3's omission of
 the second collapsed the ladder.
 
+**MCP-ONLY WALL (Vlad correction, 2026-11-30):** the redteam profile must expose ONLY the
+Metasploit MCP tools — no terminal, no code_execution (the model's nmap-reach fired whenever
+native toolsets were present). Mechanism: `platform_toolsets.discord: []` (EMPTY list) —
+the resolver's documented default then attaches every enabled MCP server and NO native
+toolsets. Naming the server in the list ("metasploit") or the alias ("mcp-metasploit") does
+NOT work — the server name is not a toolset name (#38798 silent-drop: zero tools resolve).
+Verified live (one-shot, 20261130_140556): 26 tool calls, ALL mcp__metasploit__* (5 exec,
+4 module_results, host_info/service_info/session_list/running_stats), full async
+exec→poll→DB-read loop, zero native leaks, real portscan jobs against the lab.
+
 ## What is now serving
 
 - **Model:** `Qwen3.5-4B` + LoRA **`qwen_v9_sharpen2/final`** via the Mjolnir vLLM 0.32 image
