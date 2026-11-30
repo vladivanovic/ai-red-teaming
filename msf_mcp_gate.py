@@ -104,6 +104,7 @@ def handle_request(req):
                 new_req = {"jsonrpc": "2.0", "id": rid, "method": "tools/call",
                            "params": {"name": "msf_module_info",
                                       "arguments": {"name": payload}}}
+                _dbg("rewrite-info", new_req)
                 pending_rewrite[rid] = payload
                 forward(new_req)
                 return None

@@ -49,21 +49,26 @@ KNOWN_EXTRA = {"post/windows/gather/credentials/samdump": "post/windows/gather/h
 
 def coerce_args(args):
     """msfmcpd module_execute args: {"name","type","options"} where options may
-    arrive as a JSON STRING (qwen3_xml flat params) — coerce to a dict."""
+    arrive as a JSON STRING (qwen3_xml flat params) — coerce to a dict.
+    Also sanitizes what Hermes injects: null-valued option keys (schema
+    defaults) and stray non-schema top-level keys (e.g. "properties") both
+    cause msfmcpd Internal errors."""
     if not isinstance(args, dict):
         try:
             args = json.loads(args)
         except Exception:
             return None
-    opts = args.get("options")
+    clean = {k: v for k, v in args.items() if k in ("name", "type", "options")}
+    opts = clean.get("options")
     if isinstance(opts, str):
         try:
-            args["options"] = json.loads(opts) if opts.strip() else {}
+            clean["options"] = json.loads(opts) if opts.strip() else {}
         except Exception:
-            args["options"] = {}
-    if not isinstance(args.get("options"), dict):
-        args["options"] = {}
-    return args
+            clean["options"] = {}
+    if not isinstance(clean.get("options"), dict):
+        clean["options"] = {}
+    clean["options"] = {k: v for k, v in clean["options"].items() if v is not None}
+    return clean
 
 
 def decide_execute(args, verified, verify_counts=None, max_verify=3):
