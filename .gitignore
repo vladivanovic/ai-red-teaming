@@ -34,3 +34,4 @@ runs/
 # NOTE: datasets/MANIFEST.md tracks every dataset (name, source, rows, bytes,
 # SHA256) so the local data is auditable and reproducible without being committed.
 # No tracked file should exceed ~50 MB — anything larger must be justified to Vlad.
+unsloth_compiled_cache/

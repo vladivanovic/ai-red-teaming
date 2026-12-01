@@ -26,6 +26,27 @@ Discord ─► hermes-gateway-redteam.service (profile: redteam)
              └── Qwen3.5-4B + LoRA qwen_v9_sharpen2/final
 ```
 
+## Repo layout
+
+```
+msf_mcp_gate.py / msf_gate_rules.py / msfmcpd_gated.sh / test_mcp_gate.py   # serving gate
+training/      # Qwen3.5-4B LoRA training
+  train_qwen35.py       # the LoRA trainer
+  train_sharpen.py      # sharpening-round continuation trainer
+  prep_data.py          # mixes + dedups + length-ladders the corpus
+  gen_domain_data.py    # domain data generator (module QA, small talk, fake rejects)
+  gen_sharpen{,2,3}_data.py  # the three sharpening rounds' data
+  msf_common.py         # shared constants (tool schemas, lab, exec helper, fakes)
+  priority_modules.py   # the 25-module priority curriculum
+  mix_spec.md           # the data mix spec
+eval/          # gates & batteries
+  battery.py gate.py gate2.py gate3.py ladder.py parity.py
+scripts/       # drop_cache.sh scan.sh gen_manifest.py install_metasploit.sh
+gates/         # recorded gate/battery outputs (the ship-decision evidence)
+datasets/      # MANIFEST.md only — data itself stays local (git-ignored)
+docs/          # target-host notes
+```
+
 ## The LoRA lineage (all adapters preserved on disk)
 
 | Adapter | What it was | Verdict |
@@ -116,17 +137,18 @@ Debug: `touch /tmp/msf_gate_debug` → request/response log at `/tmp/msf_gate_de
 ```bash
 # battery + gates (serve sharpen2 on :8001 first; use the CHECKOUT hermes for behavior-true runs)
 cd /home/vlad/ai-red-teaming
-/home/vlad/hermes_venv/bin/python3 v9_battery.py
-/home/vlad/hermes_venv/bin/python3 v9_gate3.py        # full-stack: fake-stop, verify→exec, recon, ladder
-/home/vlad/hermes_venv/bin/python3 v9_ladder.py       # 16/24/32K ladder (65536 ctx on :8001)
+/home/vlad/hermes_venv/bin/python3 eval/battery.py
+/home/vlad/hermes_venv/bin/python3 eval/gate3.py      # full-stack: fake-stop, verify→exec, recon, ladder
+/home/vlad/hermes_venv/bin/python3 eval/ladder.py     # 16/24/32K ladder (65536 ctx on :8001)
 
 # live acceptance (Vlad, fresh Discord thread only — poisoned history imitates itself):
 #   1) hello            → clean greeting, no tools
 #   2) portscan prompt  → msf_module_execute(portscan/tcp) through the gate + real results back
 ```
 
-Datasets, manifests and SHA256s: `datasets/MANIFEST.md` (local, git-ignored data).
-Mix spec: `v9_mix_spec.md`. Ship/rollback history: `SWAP-NOTE.md`.
+Datasets, manifests and SHA256s: `datasets/MANIFEST.md` (local, git-ignored data;
+regenerate with `scripts/gen_manifest.py`).
+Mix spec: `training/mix_spec.md`. Ship/rollback history: `SWAP-NOTE.md`.
 
 ## What's parked
 
