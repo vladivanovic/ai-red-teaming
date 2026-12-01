@@ -118,10 +118,16 @@ def handle_request(req):
                         "result": {"content": [{"type": "text", "text": payload}],
                                    "isError": True}}
             if decision == "rewrite_info":
-                # verify round: rewrite to module_info; record as pending-verified
+                # verify round: rewrite to module_info; record as pending-verified.
+                # msfmcpd requires `type` alongside `name` (Missing required
+                # arguments: type otherwise) — derive it from the module prefix.
+                mod_name = payload if isinstance(payload, str) else str(payload)
+                mtype = ("post" if mod_name.startswith("post/")
+                         else "exploit" if mod_name.startswith("exploit/")
+                         else "auxiliary")
                 new_req = {"jsonrpc": "2.0", "id": rid, "method": "tools/call",
                            "params": {"name": "msf_module_info",
-                                      "arguments": {"name": payload}}}
+                                      "arguments": {"name": payload, "type": mtype}}}
                 _dbg("rewrite-info", new_req)
                 pending_rewrite[rid] = payload
                 forward(new_req)
