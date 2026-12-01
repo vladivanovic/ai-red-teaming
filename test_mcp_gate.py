@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Stand-alone test of the verify-gate MCP proxy (no live scans)."""
+"""Stand-alone test of the verify-gate MCP proxy (no live scans).
+RUN:
+  /home/vlad/hermes_venv/bin/python3 test_mcp_gate.py
+FLAGLESS: spawns msfmcpd_gated.sh as an MCP stdio child and exercises the
+  verify-gate canned paths WITHOUT live scans (safe anytime).
+"""
 import json
 import subprocess
 import sys

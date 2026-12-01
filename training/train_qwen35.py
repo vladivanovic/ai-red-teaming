@@ -39,6 +39,14 @@ Run on the Orin (hermes_venv):
   /home/vlad/hermes_venv/bin/python3 train_qwen35_v9.py --audit-masks 8
   screen -dmS train_v9 /home/vlad/hermes_venv/bin/python3 train_qwen35_v9.py \
       --eval-data training_data/v9_dev_eval.jsonl
+RUN:
+  cd /home/vlad/ai-red-teaming && sudo scripts/drop_cache.sh
+  env -u PYTHONPATH /home/vlad/hermes_venv/bin/python3 training/train_qwen35.py
+FLAGS: --model REPO --revision REV --data PATH --eval-data PATH (defaults in
+  code; output -> training_output/qwen_v9). Auto-resumes from the newest
+  checkpoint.
+NEEDS: training_data/v9_train.jsonl built by training/prep_data.py; ~24 h on a
+  clean box; run inside screen/systemd-run, never Hermes background tracking.
 """
 
 import argparse

@@ -12,6 +12,10 @@ rows from the v9 core set) so the short-row continuation doesn't erode the
 22-39K ladder robustness (Vlad spec point 4).
 
 Output: training_data/v9_sharpen_train.jsonl (messages+tools format).
+RUN:
+  /home/vlad/hermes_venv/bin/python3 training/gen_sharpen_data.py
+FLAGLESS: constants at top. Round-1 contrastive pairs -> training_data file
+  named in the script (consumed by train_sharpen.py).
 """
 import json
 import random

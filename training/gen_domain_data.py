@@ -24,6 +24,11 @@ whole-module holdout can pull entire modules into the dev eval.
 Run on the Orin (hermes_venv):
   cd /home/vlad/ai-red-teaming
   /home/vlad/hermes_venv/bin/python3 training/gen_domain_data.py
+RUN:
+  /home/vlad/hermes_venv/bin/python3 training/gen_domain_data.py
+FLAGLESS: constants at top (LAB, OUT).
+OUTPUT: training_data/v9_domain.jsonl (messages-format rows; feeds
+  prep_data.py --domain).
 """
 import json
 import random

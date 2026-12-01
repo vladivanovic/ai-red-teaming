@@ -2,7 +2,12 @@
 """Generate datasets/MANIFEST.md — audit record for every local training dataset.
 
 For each file: name, source, row count (jsonl) or object count (json), byte size, SHA256.
-Big files hash in the same pass (single read)."""
+Big files hash in the same pass (single read).
+RUN:
+  /home/vlad/hermes_venv/bin/python3 scripts/gen_manifest.py
+FLAGLESS: hashes every local dataset (training_data/, datasets/) and rewrites
+  datasets/MANIFEST.md. Big files stream-hash in one pass.
+"""
 import hashlib
 import json
 import os

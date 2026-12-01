@@ -4,6 +4,13 @@ adapter, train on the contrastive sharpen mix at LR 5e-5, save to a NEW dir
 (qwen_v9_sharpen) so qwen_v9/final stays untouched for A/B + rollback (Vlad spec).
 
 Same safety rails as the main trainer: marker-bearing template + abort guard.
+RUN:
+  sudo scripts/drop_cache.sh
+  env -u PYTHONPATH /home/vlad/hermes_venv/bin/python3 training/train_sharpen.py
+FLAGS: --base REPO --adapter PATH (resume point) --data PATH --output-dir PATH
+  (defaults -> training_output/qwen_v9_sharpen). Same rails as the main
+  trainer.
+NEEDS: the sharpen mix built by training/gen_sharpen_data.py.
 """
 import argparse
 import json

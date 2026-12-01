@@ -17,6 +17,11 @@ NEVER emitted into training. Gate script reads that file.
 
 Output: training_data/v9_sharpen2_train.jsonl
 Continue FROM: training_output/qwen_v9_sharpen/final -> qwen_v9_sharpen2/final
+RUN:
+  /home/vlad/hermes_venv/bin/python3 training/gen_sharpen2_data.py
+FLAGLESS: constants at top. Round-2 verify-before-execute pairs; also writes
+  the held-out fakes -> training_data/v9_gate_fakes.json (consumed by
+  eval/gate3.py).
 """
 import json
 import random

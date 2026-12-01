@@ -45,6 +45,14 @@ Run on the Orin (hermes_venv):
 
 Then gate the launch with:
   /home/vlad/hermes_venv/bin/python3 train_qwen35_v9.py --audit-masks 8
+RUN:
+  /home/vlad/hermes_venv/bin/python3 training/prep_data.py --tool-calling
+    training_data/nemotron-agentic-v4/data/tool_calling.jsonl --domain
+    training_data/v9_domain.jsonl --sample 17500
+FLAGS: --tool-calling PATH (streamed) --domain PATH (repeatable) --when2call
+  PATH --when2call-rows N --sample N.
+OUTPUT: training_data/v9_train.jsonl + v9_dev_eval.jsonl. Ratios:
+  training/mix_spec.md.
 """
 
 import argparse

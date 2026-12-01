@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""v9 ladder probe — server-feedback sizing (local tokenizer undercounts)."""
+"""v9 ladder probe — server-feedback sizing (local tokenizer undercounts).
+RUN (serve sharpen2 on :8001 first):
+  /home/vlad/hermes_venv/bin/python3 eval/ladder.py
+FLAGLESS: 16/24/32K prompt ladder with server-feedback token sizing; confirms
+  the adapter's long-context robustness.
+"""
 import json
 import re
 import urllib.request

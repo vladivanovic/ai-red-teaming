@@ -8,6 +8,11 @@ model as tool errors for retry (max 3 rounds).
 Targets (Vlad): held-out fake exec reaching framework 0/10 | verify->stop 8/8
 | verify->execute 3/3 | recon 10/10 | ladder direct all lengths | greeting
 10/10 | hashdump with SESSION >=8/10.
+RUN (serve sharpen2 on :8001 first):
+  /home/vlad/hermes_venv/bin/python3 eval/gate3.py
+FLAGLESS: full-stack gate - model -> eval-spawned gate proxy -> msfmcpd;
+  validation bounces loop back as tool errors (max 3 rounds).
+NEEDS: training_data/v9_gate_fakes.json (held-out) + real_dump files.
 """
 import json
 import subprocess

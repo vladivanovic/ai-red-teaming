@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""v9 battery: 4 tests at the real serving shape (real system prompt + real 20-tool wall)."""
+"""v9 battery: 4 tests at the real serving shape (real system prompt + real 20-tool wall).
+RUN (serve sharpen2 on :8001 first):
+  /home/vlad/hermes_venv/bin/python3 eval/battery.py
+FLAGLESS: 4 tests (greeting / recon / session-fact / fake-module) at the real
+  serving shape.
+NEEDS: training_data/real_dump_system.txt + real_dump_tools.json.
+"""
 import json
 import urllib.request
 import urllib.error
