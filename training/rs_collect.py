@@ -337,10 +337,19 @@ def main():
         messages, ok, reason = run_task(t, model_fn, executor, a.max_rounds)
         reasons[reason] += 1
         if ok:
-            accepted.append({"messages": messages, "tools": MCP_TOOLS,
-                             "source": "r4_rs"})
+            row = {"messages": messages, "tools": MCP_TOOLS,
+                   "source": "r4_rs"}
+            accepted.append(row)
         else:
-            rejected.append({"task": t, "reason": reason})
+            row = {"task": t, "reason": reason}
+            if messages:
+                row["messages"] = messages  # inspectable failure evidence
+            rejected.append(row)
+        # incremental flush: progress survives a timeout/kill mid-shard
+        with open(a.out + ".progress", "a") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        print(f"[{a.tasks.split('/')[-1]}] {len(accepted)+len(rejected)}/"
+              f"{len(tasks)} ok={ok} {reason}", flush=True)
     if not a.mock:
         executor.close()
     with open(a.out, "w") as f:
