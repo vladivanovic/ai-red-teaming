@@ -100,10 +100,30 @@ def emit(msgs, source, module=None, tools=None):
     rows.append(r)
 
 
+_MODULE_TOOLS = ("msf_module_info", "msf_module_execute")
+_PREFIX_TYPES = {"auxiliary": "auxiliary", "exploit": "exploit",
+                 "post": "post", "payload": "payload", "payloads": "payload",
+                 "encoder": "encoder", "encoders": "encoder",
+                 "nop": "nop", "nops": "nop", "evasion": "evasion",
+                 "evasions": "evasion"}
+
+
+def _add_type(tool_name, args):
+    """Round-4 shape: module tools always carry name+type (derived from the
+    module path prefix when omitted)."""
+    if isinstance(args, dict) and any(k in tool_name for k in _MODULE_TOOLS) \
+            and args.get("name") and not args.get("type"):
+        t = _PREFIX_TYPES.get(args["name"].split("/", 1)[0])
+        if t:
+            args = {**args, "type": t}
+    return args
+
+
 def call_msg(c):
     return {"role": "assistant", "content": None,
             "tool_calls": [{"type": "function",
-                            "function": {"name": c["name"], "arguments": c["arguments"]}}]}
+                            "function": {"name": c["name"],
+                                         "arguments": _add_type(c["name"], c["arguments"])}}]}
 
 
 ASK_TEMPLATES = [

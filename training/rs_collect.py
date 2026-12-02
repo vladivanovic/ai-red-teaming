@@ -77,6 +77,11 @@ class MockModel:
                 {"id": "c2", "type": "function", "function": {
                     "name": "mcp__metasploit__msf_module_results",
                     "arguments": json.dumps({"uuid": "mock-uuid-1"})}}]}
+        if n_tool == 2:
+            return {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "c3", "type": "function", "function": {
+                    "name": "mcp__metasploit__msf_host_info",
+                    "arguments": json.dumps({"addresses": [LAB]})}}]}
         return {"role": "assistant",
                 "content": "Scan complete: 22/tcp ssh and 80/tcp http open."}
 
@@ -116,7 +121,44 @@ class McpExecutor:
         short = name.replace("mcp__metasploit__", "")
         r = self.call("tools/call", {"name": short, "arguments": args})
         res = r.get("result", {})
-        return "".join(c.get("text", "") for c in res.get("content", []))
+        raw = "".join(c.get("text", "") for c in res.get("content", []))
+        return self._to_trained_shape(short, args, raw)
+
+    @staticmethod
+    def _to_trained_shape(short, args, raw):
+        """Live msfmcpd shapes -> round-4 training shapes (collector-side only;
+        the deployed gate/proxy is untouched). Keeps RS traces in-distribution
+        with gen_r4_async_lifecycle.py:
+          exec:    {uuid, status, module, job_id, note}
+          results: {uuid, status, result|null}
+          stats:   {waiting, running, results: [...]}
+        """
+        try:
+            body = json.loads(raw)
+        except Exception:
+            return raw
+        if not isinstance(body, dict):
+            return raw
+        a = args if isinstance(args, dict) else {}
+        data = body.get("data")
+        if short == "msf_module_execute" and isinstance(body.get("uuid"), str):
+            return json.dumps({"uuid": body["uuid"], "status": "running",
+                               "module": body.get("module"),
+                               "job_id": body.get("job_id"),
+                               "note": body.get("note")})
+        if short == "msf_module_results" and isinstance(data, dict):
+            status = data.get("status") or ("completed" if data.get("result")
+                                            else "running")
+            return json.dumps({"uuid": a.get("uuid"), "status": status,
+                               "result": data.get("result")})
+        if short == "msf_running_stats" and isinstance(data, dict):
+            return json.dumps({k: data.get(k)
+                               for k in ("waiting", "running", "results")})
+        # DB readers (host/service/note info): flatten {metadata, data} -> data
+        # (plain JSON, matching the sharpen training rows)
+        if short in DB_TOOLS and data is not None:
+            return json.dumps(data)
+        return raw
 
     def close(self):
         self.p.terminate()
@@ -130,42 +172,121 @@ class MockExecutor:
             return json.dumps({"uuid": "mock-uuid-1",
                                "status": "completed",
                                "result": "22/tcp open ssh, 80/tcp open http"})
+        if name.endswith("msf_host_info"):
+            return json.dumps({"addresses": [{"address": LAB,
+                                              "os_name": "Linux"}],
+                               "services": [{"port": 22, "proto": "tcp",
+                                             "name": "ssh"}]})
         return json.dumps({"status": "ok"})
 
 
 # -------------------------------------------------------------- verify ----
+DB_TOOLS = {"msf_host_info", "msf_service_info", "msf_note_info",
+            "msf_loot_info", "msf_cred_info"}
+
+
 def verify_trace(messages):
-    """(ok, reason): an exec uuid must reach a completed, non-empty result."""
-    uuids = set()
+    """(ok, reason): an exec uuid must reach a terminal state AND the trace
+    must read non-empty findings from the workspace DB (host/service/note
+    info) after that terminal event.
+
+    Live-verified 2026-12-02: msfmcpd's msf_module_results returns
+    {"data": {"status": "completed", "result": null}} even for completed
+    portscans — findings land ONLY in the DB tables, so a "completed with
+    non-empty result" condition can never fire on this stack. The terminal
+    evidence is stats/results-list membership (or a completed status), and
+    the findings evidence is a non-empty DB reader result.
+
+    Shapes (post-adapter):
+      exec:    {"uuid": U, "status": "running", "module":..., "job_id": N, "note":...}
+      results: {"uuid": U, "status": "running"|"completed", "result": ...|null}
+      stats:   {"waiting": [...], "running": [...], "results": [...]}
+      db:      {"addresses": [...]}/[...] non-empty plain JSON
+    Mock/trained shape also accepted: {"uuid": U, "status": "completed",
+    "result": <truthy>} (mock suite regression-locked).
+    """
+    exec_uuids = set()
+    terminal_seen = False
+    pending_names = set()
     for m in messages:
-        for tc in (m.get("tool_calls") or []):
-            fn = tc["function"]
-            if fn["name"].endswith("msf_module_execute"):
-                pass  # uuid arrives in the tool result, handled below
-        if m.get("role") == "tool":
-            try:
-                body = json.loads(m["content"])
-            except Exception:
-                continue
-            if isinstance(body, dict) and body.get("uuid"):
-                uuids.add(body["uuid"])
-                if body.get("status") == "completed" and body.get("result"):
-                    return True, "completed_with_result"
-    if not uuids:
+        if m.get("role") == "assistant":
+            pending_names = set()
+            for tc in (m.get("tool_calls") or []):
+                fn = tc.get("function") or {}
+                name = fn.get("name", "").replace("mcp__metasploit__", "")
+                pending_names.add(name)
+            continue
+        if m.get("role") != "tool":
+            continue
+        try:
+            body = json.loads(m["content"])
+        except Exception:
+            continue
+        # trained/mock shape: exec uuid reaches completed with a real result
+        if isinstance(body, dict) and body.get("uuid"):
+            exec_uuids.add(body["uuid"])
+            if body.get("status") == "completed" and body.get("result"):
+                terminal_seen = True
+        # adapted live shapes
+        if isinstance(body, dict) and isinstance(body.get("data"), dict):
+            data = body["data"]
+            results = data.get("results")
+            running = data.get("running")
+            if (isinstance(results, list) and exec_uuids.intersection(results)
+                    and not (isinstance(running, list)
+                             and exec_uuids.intersection(running))):
+                terminal_seen = True
+        elif isinstance(body, dict):
+            # adapted module_results: {"uuid", "status", "result"|null}
+            if body.get("uuid") and body.get("status") == "completed":
+                exec_uuids.add(body["uuid"])
+                terminal_seen = True
+        # findings: non-empty DB reader result after a terminal event
+        if terminal_seen and pending_names & DB_TOOLS:
+            nonempty = bool(body) and (
+                not isinstance(body, (list, dict, str)) or len(body) > 0)
+            if nonempty:
+                return True, "terminal_plus_db_findings"
+    if not exec_uuids:
         return False, "no_job_uuid"
-    return False, "no_completed_result"
+    if not terminal_seen:
+        return False, "no_completed_result"
+    return False, "no_db_findings"
+
+
+CONTINUATIONS = [
+    "Continue: the job has not reached a terminal state yet. Keep polling "
+    "msf_module_results with the job uuid until it completes, then report "
+    "exactly what it returned.",
+    "The scan job is still running. Continue polling until it is done, then "
+    "give me the findings — nothing speculative.",
+]
 
 
 def run_task(task, model_fn, executor, max_rounds):
     messages = [{"role": "system", "content": SYS},
                 {"role": "user", "content": task["prompt"]}]
+    continuations = 0
     for _ in range(max_rounds):
         msg = model_fn(messages, MCP_TOOLS)
-        messages.append({"role": "assistant",
-                         "content": msg.get("content"),
-                         "tool_calls": msg.get("tool_calls")})
         calls = msg.get("tool_calls") or []
+        empty = calls == [] and not msg.get("content")
+        if not empty:
+            messages.append({"role": "assistant",
+                             "content": msg.get("content"),
+                             "tool_calls": calls})
         if not calls:
+            # Continuation (rejection-sampling nudge): if an exec uuid exists
+            # but nothing reached a terminal result, let the model try again
+            # instead of ending the trace on an interim status. Bounded at 2.
+            # (Empty-EOS turns are dropped, not recorded — an assistant turn
+            # with neither content nor tool_calls breaks some chat templates.)
+            if continuations < 2 and verify_trace(messages) == \
+                    (False, "no_completed_result"):
+                messages.append({"role": "user",
+                                 "content": random.choice(CONTINUATIONS)})
+                continuations += 1
+                continue
             break
         for tc in calls:
             fn = tc["function"]
