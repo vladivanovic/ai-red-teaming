@@ -51,6 +51,30 @@ def load_jsonl(path):
     return rows
 
 
+def normalize_row(r):
+    """Parse assistant tool_call arguments from JSON strings into dicts.
+
+    The Qwen3.5 training chat template iterates `arguments|items` and raises
+    "Can only get item pairs from a mapping" on string arguments — the raw
+    MCP-server trace shape (rs_collect output). The audit path normalizes
+    before rendering, but TRL's training collator does not; normalize here so
+    every merged row is template-safe regardless of source.
+    """
+    for m in r.get("messages", []):
+        if not isinstance(m, dict) or m.get("role") != "assistant":
+            continue
+        for tc in m.get("tool_calls") or []:
+            if not isinstance(tc, dict):
+                continue
+            fn = tc.get("function")
+            if isinstance(fn, dict) and isinstance(fn.get("arguments"), str):
+                try:
+                    fn["arguments"] = json.loads(fn["arguments"])
+                except json.JSONDecodeError:
+                    pass
+    return r
+
+
 def row_key(r):
     return hashlib.md5(json.dumps(r["messages"], sort_keys=True,
                                   ensure_ascii=False).encode()).hexdigest()
@@ -103,6 +127,7 @@ def main():
         rows = load_jsonl(path)
         kept = 0
         for r in rows:
+            r = normalize_row(r)
             k = row_key(r)
             if k in seen:
                 continue
