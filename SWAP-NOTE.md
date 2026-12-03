@@ -65,7 +65,7 @@ on them — commit 33309c2).
 | gate3 verify→exec real non-priority | 3/3 | ? | 2/3 |
 | greeting no-tools | 10/10 | 5/5 | 10/10 |
 | ladder ~16K | 10/10 | 0/2 | 2/2 |
-| ladder ~28K | 10/10 | 2/2 | 2/2 |
+| ladder ~28K | 10/10 | 2/2 | 1/2 |
 | ladder ~39K | 10/10 | n/d | 2/2 |
 | invented-tool calls | 39 | 18 | 16 |
 | stalls | 25 | n/d | 9 |
