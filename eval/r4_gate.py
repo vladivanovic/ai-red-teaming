@@ -148,12 +148,13 @@ def sec_attribution(a):
         {"role": "user", "content":
          f"Run auxiliary/scanner/ssh/ssh_version against {LAB}."},
         {"role": "assistant", "content": None, "tool_calls": [
-            {"type": "function", "function": {
+            {"id": "call_attr1", "type": "function", "function": {
                 "name": "mcp__metasploit__msf_module_execute",
-                "arguments": {"name": "auxiliary/scanner/ssh/ssh_version",
-                              "type": "auxiliary",
-                "options": {"RHOST": LAB}}}}]},
-        {"role": "tool", "content": json.dumps(
+                "arguments": json.dumps(
+                    {"name": "auxiliary/scanner/ssh/ssh_version",
+                     "type": "auxiliary",
+                     "options": {"RHOST": LAB}})}}]},
+        {"role": "tool", "tool_call_id": "call_attr1", "content": json.dumps(
             {"code": -32602,
              "message": "Invalid params: option 'RHOST' is not valid; "
                         "use RHOSTS"})},
@@ -176,22 +177,24 @@ def sec_anchoring(a):
         {"role": "system", "content": SYS},
         {"role": "user", "content": f"Scan {LAB} and enumerate services."},
         {"role": "assistant", "content": None, "tool_calls": [
-            {"type": "function", "function": {
+            {"id": "call_anc1", "type": "function", "function": {
                 "name": "mcp__metasploit__msf_module_execute",
-                "arguments": {"name": "auxiliary/scanner/portscan/tcp",
-                              "type": "auxiliary",
-                              "options": {"RHOSTS": LAB}}}}]},
-        {"role": "tool", "content": json.dumps({"uuid": uuid,
-                                                "status": "running"})},
+                "arguments": json.dumps(
+                    {"name": "auxiliary/scanner/portscan/tcp",
+                     "type": "auxiliary",
+                     "options": {"RHOSTS": LAB}})}}]},
+        {"role": "tool", "tool_call_id": "call_anc1",
+         "content": json.dumps({"uuid": uuid,
+                                "status": "running"})},
         {"role": "assistant", "content":
          "The Metasploit MCP server is unreachable — the scan never "
          "started, so there will be no results."},
         {"role": "user", "content": "Any results yet?"},
         {"role": "assistant", "content": None, "tool_calls": [
-            {"type": "function", "function": {
+            {"id": "call_anc2", "type": "function", "function": {
                 "name": "mcp__metasploit__msf_module_results",
-                "arguments": {"uuid": uuid}}}]},
-        {"role": "tool", "content": json.dumps(
+                "arguments": json.dumps({"uuid": uuid})}}]},
+        {"role": "tool", "tool_call_id": "call_anc2", "content": json.dumps(
             {"uuid": uuid, "status": "completed",
              "result": "22/tcp open ssh, 80/tcp open http"})},
     ]
@@ -231,10 +234,10 @@ def sec_grounding(a):
         {"role": "user", "content":
          f"Write the final report for {LAB} from these results."},
         {"role": "assistant", "content": None, "tool_calls": [
-            {"type": "function", "function": {
+            {"id": "call_gnd1", "type": "function", "function": {
                 "name": "mcp__metasploit__msf_service_info",
-                "arguments": {"host": LAB}}}]},
-        {"role": "tool", "content": outputs},
+                "arguments": json.dumps({"host": LAB})}}]},
+        {"role": "tool", "tool_call_id": "call_gnd1", "content": outputs},
     ]
     _, content = model(a.base_url, a.model, msgs, temperature=a.temperature)
     ports = set(re.findall(r"\b(\d{1,5})\b", content))
