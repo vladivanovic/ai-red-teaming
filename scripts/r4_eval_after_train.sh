@@ -35,14 +35,15 @@ sudo -n docker run --rm -d --name mjolnir-r4-eval --runtime nvidia \
     -v /home/vlad/ai-red-teaming/$OUT/final:/models/adapter:ro \
     --restart no \
     narandill/mjolnir-vllm:v0.32.0 \
-    /models/base --served-model-name redteam-qwen --enable-lora \
+    /models/base --served-model-name qwen35-base --enable-lora \
     --lora-modules redteam-qwen=/models/adapter --max-lora-rank 64 \
     --max-model-len 65536 --enable-auto-tool-choice \
     --tool-call-parser qwen3_xml --reasoning-parser qwen3 \
     --gpu-memory-utilization 0.60 --port 8001 >/dev/null
 
 UP=0
-for i in $(seq 1 60); do
+# ~740s observed cold start for 4B + LoRA load on this box; allow 900s.
+for i in $(seq 1 90); do
     if curl -sf http://127.0.0.1:8001/v1/models >/dev/null; then UP=1; break; fi
     sleep 10
 done

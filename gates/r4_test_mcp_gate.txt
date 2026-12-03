@@ -1,0 +1,7 @@
+initialize: OK
+tools/list: 16 tools (pass-through OK)
+1. FAKE exec -> rewrite to info: ('isError', '{"status": "error", "error": "invalid module name: post/windows/gather/credentials/lsass_dump \\u2014 no such module exists in the module tree"}')
+2. non-priority REAL exec -> rewrite to info: ('ok', '{"status": "started", "module": "auxiliary/scanner/http/http_version", "job_id": 0, "uuid": "3h2QLl5dN9DUXx8UzZ2iJRYi", "note": "async: poll msf_running_stats /')
+3. hashdump NO SESSION -> synthetic tool error: ('ok', '{"name": "post/windows/gather/hashdump", "type": "post", "description": "This module will dump the local user accounts from the SAM database using the registry"')
+4. options-as-string coercion (priority, incomplete -> error mentions SESSION): ('ok', '{"name": "post/windows/gather/hashdump", "type": "post", "description": "This module will dump the local user accounts from the SAM database using the registry"')
+5. pass-through (host_info, non-execute): ('ok', '{"metadata":{"workspace":"default","query_time":0.268,"total_items":1,"returned_items":1,"limit":100,"offset":0},"data":[{"created_at":"2026-09-11T02:35:00Z","a')

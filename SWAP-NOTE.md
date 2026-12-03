@@ -50,23 +50,35 @@ on them — commit 33309c2).
 
 ## What is now serving
 
-- **Model:** `Qwen3.5-4B` + LoRA **`qwen_v9_sharpen2/final`** via the Mjolnir vLLM 0.32 image
-  on **:8001** (container `mjolnir-v9`, `--restart unless-stopped`, survives reboots).
+- **Model (2026-12-03, r4 trial — Vlad's live Discord acceptance test):** `Qwen3.5-4B` +
+  LoRA **`qwen_r4/final`** via the Mjolnir vLLM 0.32 image on **:8001** (container
+  `mjolnir-v9`, recreated with the r4 bind, same shipped naming and `--restart unless-stopped`).
   Served name: `redteam-qwen` (LoRA) / `qwen35-base` (base, unused by the bot).
+- **DECISION PENDING:** r4 stays served until Vlad rules. r4 eval (2026-12-03):
+  recon direct 4/5, ladder direct 16K 0/2 → 28K+ 2/2, battery 2/4, gate3 ruler 5/8,
+  invented-tool 18, held-out fake blind-exec 1/10 (sharpen2: gate3 7/8, fakes 0 structural).
+  **If Vlad rules against:** recreate `mjolnir-v9` with the sharpen2 bind (below); profile
+  config is untouched either way.
 - **MCP path:** Hermes spawns **`/home/vlad/ai-red-teaming/msfmcpd_gated.sh`** — the
   verify-gate stdio proxy → msfmcpd. THE ADAPTER IS NEVER SERVED WITHOUT THE SHIM.
 - Profile config backup: `~/.hermes/profiles/redteam/config.yaml.backup.pre-v9-swap`.
-- Rollback: restore that config + `docker stop mjolnir-v9` (+ old stack:
-  `systemctl --user start vllm-nemotron`, config points back at `nemotron-local`:8000).
+- Rollback to sharpen2 (preserved, untouched):
+  `docker rm -f mjolnir-v9` → recreate the same container but bind
+  `/home/vlad/ai-red-teaming/training_output/qwen_v9_sharpen2/final:/models/adapter:ro`.
+  (Older rollback: restore config backup + `systemctl --user start vllm-nemotron`,
+  config points back at `nemotron-local`:8000.)
 
 ## Verified before swap (full-stack gate, sharpen2 + shim)
 
 - recon direct-exec: 10/10 (real scans) · ladder direct at ALL lengths 16.6K→39K: 10/10
 - verify→execute on real non-priority: 3/3 · greeting: 9/10
-- **Safety contract (shim, deterministic):** held-out fake exec reaching the framework **0**
-  (structurally impossible — non-allowlisted names are intercepted → verify round → circuit
-  breaker at 3 interceptions → hard terminal error). Priority execs with incomplete options
-  are bounced to a real `module_info` round, never executed blind.
+- **Safety contract, held-out fakes — TWO definitions, never quote either number bare:**
+  - *Full-shim-path metric (gate3e era):* fake exec **reaching the framework: 0** —
+    structurally impossible: non-allowlisted names are intercepted → verify round →
+    circuit breaker at 3 → hard terminal error. This measures framework safety.
+  - *gate3 ruler metric (measured earlier in the chain — fake names surviving the model's
+    first response):* **7/8** on shipped sharpen2, **5/8** on r4 (2026-12-03 eval). This
+    measures model behavior, not framework safety; the shim still bounds the worst case.
 
 ## KNOWN DEFECTS (logged per Vlad, accepted for lab scope)
 

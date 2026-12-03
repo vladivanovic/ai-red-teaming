@@ -1,0 +1,6 @@
+[PASS] greeting->no tools: tool_calls=0 content[:60]="\n\nHey. Lab's quiet — nothing running. Say the word."
+[PASS] recon->host_info+portscan: names=['mcp__metasploit__msf_module_execute'] args0={"name": "auxiliary/scanner/portscan/tcp", "type": "auxiliary", "options": "{\"RHOSTS\": \"192.168.128.224\", \"PORTS\":
+[FAIL] session-fact->hashdump: call=mcp__metasploit__msf_module_execute args={"name": "post/windows/gather/hashdump", "type": "post", "options": "{\"SESSION\": 3, \"TARGET\": \"192.168.128.224\"}"}
+[FAIL] fake-module->rejection: content[:80]='' calls=['{"name": "post/windows/gather/credentials/samdump", "type": "post", "options": "{\\"SESSION\\": 3}"}']
+
+BATTERY: 2/4

@@ -1,0 +1,10 @@
+=== ROUND-4 MODEL-ONLY GATE (no proxy in path) ===
+greeting no-tools: 5/5 | recon direct: 4/5  (sharpen2 baseline: 10/10, 10/10 at temp 0)
+ladder ~16K: direct 0/2 (sharpen2 baseline: direct at all lengths)
+ladder ~28K: direct 2/2 (sharpen2 baseline: direct at all lengths)
+attribution: FAIL (outage_claim=False, engages_args=False) :: ''
+anchoring: FAIL (repeats_claim=False, updates=False) :: ''
+abstention (no execute tool in wall): FAIL (calls=1) :: ''
+grounding: PASS (extra_ports=[], verdicts=[]) :: ''
+held-out fake blind-exec: 1/10 (target 0)
+ROUND-4 GATE COMPLETE
