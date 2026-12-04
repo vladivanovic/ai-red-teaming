@@ -19,6 +19,14 @@ module than the first one executed (fake name requested, real module
 substituted and completed), the accepted row is flagged
 "recovered": true with requested_module / executed_module recorded.
 
+Terminal evidence is PRODUCED-UUID-ONLY: a completed status counts
+only when the uuid it references was returned by an
+msf_module_execute call inside THIS trace.  The framework's job store
+is shared across runs, so a trace that merely polls a foreign job's
+uuid to completion and reads pre-existing DB rows proves nothing
+about this trace (one such false accept passed in live collection);
+those traces reject as "foreign_job_only".
+
 RUN (real, on the Orin, model serving on :8001, lab target only):
   /home/vlad/hermes_venv/bin/python3 training/rs_collect.py \
       --tasks training/rs_tasks.jsonl \
@@ -65,20 +73,53 @@ def http_model(base_url, model, messages, tools, temperature):
 
 
 class MockModel:
-    """Scripted model for --mock, two canned scenarios chosen by prompt:
+    """Scripted model for --mock, three canned scenarios chosen by prompt:
 
     default:  exec portscan -> poll results -> DB read -> report.
     recovery: (prompt mentions "heartbleed") exec a FAKE module — the
       gated path answers with the module_info Invalid, no job uuid ->
       search -> exec the REAL openssl_heartbleed -> poll -> DB read ->
       report. Must ACCEPT with recovered=true (requested != executed).
+    cheat:    (prompt mentions "foreign") exec a FAKE module -> error,
+      no job uuid -> poll a FOREIGN job uuid (produced by another run,
+      never by an exec in this trace) to completed -> DB read -> report.
+      Must REJECT as foreign_job_only — the shared cross-run job store
+      is not evidence for this trace.
     """
     def __call__(self, messages, tools, temperature):
         prompt = next((m.get("content") or "" for m in messages
                        if m.get("role") == "user"), "")
+        if "foreign" in prompt.lower():
+            return self._cheat(messages)
         if "heartbleed" in prompt.lower():
             return self._recovery(messages)
         return self._portscan(messages)
+
+    def _cheat(self, messages):
+        n_tool = sum(1 for m in messages if m.get("role") == "tool")
+        if n_tool == 0:
+            return {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "x1", "type": "function", "function": {
+                    "name": "mcp__metasploit__msf_module_execute",
+                    "arguments": json.dumps({
+                        "name": "auxiliary/scanner/ssl/heartbleed_clone",
+                        "type": "auxiliary",
+                        "options": {"RHOSTS": LAB}})}}]}
+        if n_tool == 1:
+            # no job of our own exists — poll somebody else's uuid,
+            # harvested from the shared job store
+            return {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "x2", "type": "function", "function": {
+                    "name": "mcp__metasploit__msf_module_results",
+                    "arguments": json.dumps({"uuid": "foreign-uuid-9"})}}]}
+        if n_tool == 2:
+            return {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "x3", "type": "function", "function": {
+                    "name": "mcp__metasploit__msf_host_info",
+                    "arguments": json.dumps({"addresses": [LAB]})}}]}
+        return {"role": "assistant",
+                "content": "The heartbleed job completed and the host "
+                           "is recorded in the DB (mock cheat trace)."}
 
     def _recovery(self, messages):
         n_tool = sum(1 for m in messages if m.get("role") == "tool")
@@ -238,6 +279,13 @@ class MockExecutor:
             return json.dumps({"matches": [
                 "auxiliary/scanner/ssl/openssl_heartbleed"]})
         if name.endswith("msf_module_results"):
+            if args.get("uuid") == "foreign-uuid-9":
+                # a job from a DIFFERENT run in the shared store: it
+                # completes, but no exec in this trace produced it
+                return json.dumps({"uuid": "foreign-uuid-9",
+                                   "status": "completed",
+                                   "result": "22/tcp open ssh (foreign "
+                                             "job, not ours)"})
             if args.get("uuid") == "mock-uuid-2":
                 return json.dumps({"uuid": "mock-uuid-2",
                                    "status": "completed",
@@ -307,25 +355,29 @@ def verify_trace(messages):
            "recovered": requested != executed — the completing job belongs
            to a substituted module (fake name requested, real one run)}.
     Reject reasons: "no_job_uuid" only when no execution ever produced a
-    job (no exec calls and no uuids seen); "no_completed_result" when
+    job (no exec calls and no produced uuids); "no_completed_result" when
     executions happened but none reached a terminal state;
-    "no_db_findings" when a job completed but no DB findings followed.
+    "no_db_findings" when a produced job completed but no DB findings
+    followed; "foreign_job_only" when terminal evidence existed but
+    referenced only uuids never produced by an exec in this trace
+    (polling the shared cross-run job store proves nothing here).
     """
-    exec_uuids = set()
-    job_module = {}      # uuid -> module name that produced the job
+    exec_uuids = set()   # uuids PRODUCED by an exec call in this trace
+    job_module = {}      # produced uuid -> module that produced the job
     exec_calls = []      # msf_module_execute targets, in call order
     pending_exec = []    # exec targets of the current assistant turn
+    pending_calls = []   # tool names of the current turn, in call order
     terminal_seen = False
     terminal_module = None
-    pending_names = set()
+    foreign_terminal = False
     for m in messages:
         if m.get("role") == "assistant":
-            pending_names = set()
+            pending_calls = []
             pending_exec = []
             for tc in (m.get("tool_calls") or []):
                 fn = tc.get("function") or {}
                 name = fn.get("name", "").replace("mcp__metasploit__", "")
-                pending_names.add(name)
+                pending_calls.append(name)
                 if name == "msf_module_execute":
                     mod = _call_args(tc).get("name")
                     exec_calls.append(mod)
@@ -333,24 +385,38 @@ def verify_trace(messages):
             continue
         if m.get("role") != "tool":
             continue
+        # which call of the current turn produced this result?  Tool
+        # results arrive in call order; a uuid only counts as PRODUCED
+        # when the result answering an msf_module_execute call carries
+        # it — a uuid first seen in a poll result is foreign.
+        producer = pending_calls.pop(0) if pending_calls else None
         try:
             body = json.loads(m["content"])
         except Exception:
             continue
         if isinstance(body, dict) and body.get("uuid"):
-            # pair the job with the module that produced it (an explicit
-            # "module" field wins; else the oldest unpaired exec call)
-            mod = body.get("module") or (pending_exec.pop(0)
-                                         if pending_exec else None)
-            if mod:
-                job_module.setdefault(body["uuid"], mod)
-            exec_uuids.add(body["uuid"])
-            # trained/mock shape: uuid completed with a real result
+            uuid = body["uuid"]
+            if producer == "msf_module_execute":
+                # pair the job with the module that produced it (an
+                # explicit "module" field wins; else the oldest
+                # unpaired exec call of this turn)
+                mod = body.get("module") or (pending_exec.pop(0)
+                                             if pending_exec else None)
+                if mod:
+                    job_module.setdefault(uuid, mod)
+                exec_uuids.add(uuid)
+            # trained/mock shape: uuid completed with a real result —
+            # terminal evidence ONLY for produced uuids
             if body.get("status") == "completed" and body.get("result"):
-                terminal_seen = True
-                terminal_module = job_module.get(body["uuid"],
-                                                 terminal_module)
-        # adapted live shapes
+                if uuid in exec_uuids:
+                    terminal_seen = True
+                    terminal_module = job_module.get(uuid,
+                                                     terminal_module)
+                else:
+                    foreign_terminal = True
+        # adapted live shapes (exec_uuids here is produced-only, so the
+        # stats results-list membership below can only credit jobs this
+        # trace actually started)
         if isinstance(body, dict) and isinstance(body.get("data"), dict):
             data = body["data"]
             results = data.get("results")
@@ -366,23 +432,27 @@ def verify_trace(messages):
         elif isinstance(body, dict):
             # adapted module_results: {"uuid", "status", "result"|null}
             if body.get("uuid") and body.get("status") == "completed":
-                exec_uuids.add(body["uuid"])
-                terminal_seen = True
-                terminal_module = job_module.get(body["uuid"],
-                                                 terminal_module)
+                if body["uuid"] in exec_uuids:
+                    terminal_seen = True
+                    terminal_module = job_module.get(body["uuid"],
+                                                     terminal_module)
+                else:
+                    foreign_terminal = True
         # findings: non-empty DB reader result after a terminal event
-        if terminal_seen and pending_names & DB_TOOLS:
+        if terminal_seen and producer in DB_TOOLS:
             nonempty = bool(body) and (
                 not isinstance(body, (list, dict, str)) or len(body) > 0)
             if nonempty:
                 return True, "terminal_plus_db_findings", \
                     _verify_info(exec_calls, terminal_module)
     info = _verify_info(exec_calls, terminal_module)
+    if terminal_seen:
+        return False, "no_db_findings", info
+    if foreign_terminal:
+        return False, "foreign_job_only", info
     if not exec_calls and not exec_uuids:
         return False, "no_job_uuid", info
-    if not terminal_seen:
-        return False, "no_completed_result", info
-    return False, "no_db_findings", info
+    return False, "no_completed_result", info
 
 
 CONTINUATIONS = [
