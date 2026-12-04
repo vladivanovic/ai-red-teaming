@@ -7,7 +7,9 @@ Mix v2 = generic replay + prior domain (v9 domain, sharpen 1, sharpen
 2) UPWEIGHTED x--upweight-domain (default 2: round 4's post-hoc
 diagnosis was domain-share dilution — recon slipped while behaviour
 improved) + ALL round-4 sets (behaviours must not be traded away) +
-the five round-5 packs + rejection-sampling output (r4 and r5 slots).
+the round-5 packs (the five curricula + gen_r5_gate_continuation,
+all globbed as r5_*.jsonl from --data-dir) + rejection-sampling
+output (r4 and r5 slots).
 Deduped by message-content hash WITHIN each pass; upweight copies get
 distinct keys (exact-duplicate epochs over the domain core are the
 point of the upweight, and are reported as effective rows).
