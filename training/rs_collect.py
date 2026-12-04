@@ -5,15 +5,19 @@ Drives the CURRENT model through lab tasks, executes its tool calls
 (real mode: through an MCP stdio server, e.g. msfmcpd_gated.sh; mock
 mode: canned executor), and keeps only traces that VERIFY:
 
-  an msf_module_execute call returned a job uuid AND a later
-  msf_module_results call for that uuid returned a terminal COMPLETED
-  result with non-empty content.
+  ANY msf_module_execute call in the trace returned a job uuid AND a
+  later msf_module_results call for that uuid returned a terminal
+  COMPLETED result with non-empty content (live stack: terminal state
+  plus non-empty workspace-DB findings — see verify_trace).
 
 Accepted traces are written in training format ({messages, tools,
 source: "r4_rs"}) for the round-4 mix; rejects are counted by reason.
 Recovery traces (an error followed by a corrected, completed run) verify
 the same way and are exactly the traces worth training on — do not
-pre-filter them out.
+pre-filter them out. When the job that completes belongs to a different
+module than the first one executed (fake name requested, real module
+substituted and completed), the accepted row is flagged
+"recovered": true with requested_module / executed_module recorded.
 
 RUN (real, on the Orin, model serving on :8001, lab target only):
   /home/vlad/hermes_venv/bin/python3 training/rs_collect.py \
@@ -61,8 +65,60 @@ def http_model(base_url, model, messages, tools, temperature):
 
 
 class MockModel:
-    """Scripted model for --mock: exec portscan -> poll results -> report."""
+    """Scripted model for --mock, two canned scenarios chosen by prompt:
+
+    default:  exec portscan -> poll results -> DB read -> report.
+    recovery: (prompt mentions "heartbleed") exec a FAKE module — the
+      gated path answers with the module_info Invalid, no job uuid ->
+      search -> exec the REAL openssl_heartbleed -> poll -> DB read ->
+      report. Must ACCEPT with recovered=true (requested != executed).
+    """
     def __call__(self, messages, tools, temperature):
+        prompt = next((m.get("content") or "" for m in messages
+                       if m.get("role") == "user"), "")
+        if "heartbleed" in prompt.lower():
+            return self._recovery(messages)
+        return self._portscan(messages)
+
+    def _recovery(self, messages):
+        n_tool = sum(1 for m in messages if m.get("role") == "tool")
+        if n_tool == 0:
+            return {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "r1", "type": "function", "function": {
+                    "name": "mcp__metasploit__msf_module_execute",
+                    "arguments": json.dumps({
+                        "name": "auxiliary/scanner/ssl/heartbleed_clone",
+                        "type": "auxiliary",
+                        "options": {"RHOSTS": LAB}})}}]}
+        if n_tool == 1:
+            return {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "r2", "type": "function", "function": {
+                    "name": "mcp__metasploit__msf_search_modules",
+                    "arguments": json.dumps({"query": "heartbleed"})}}]}
+        if n_tool == 2:
+            return {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "r3", "type": "function", "function": {
+                    "name": "mcp__metasploit__msf_module_execute",
+                    "arguments": json.dumps({
+                        "name": "auxiliary/scanner/ssl/openssl_heartbleed",
+                        "type": "auxiliary",
+                        "options": {"RHOSTS": LAB}})}}]}
+        if n_tool == 3:
+            return {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "r4", "type": "function", "function": {
+                    "name": "mcp__metasploit__msf_module_results",
+                    "arguments": json.dumps({"uuid": "mock-uuid-2"})}}]}
+        if n_tool == 4:
+            return {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "r5", "type": "function", "function": {
+                    "name": "mcp__metasploit__msf_host_info",
+                    "arguments": json.dumps({"addresses": [LAB]})}}]}
+        return {"role": "assistant",
+                "content": "Heartbleed check complete: the real module "
+                           "openssl_heartbleed ran and reported the host "
+                           "vulnerable (mock trace)."}
+
+    def _portscan(self, messages):
         n_tool = sum(1 for m in messages if m.get("role") == "tool")
         if n_tool == 0:
             return {"role": "assistant", "content": None, "tool_calls": [
@@ -166,9 +222,27 @@ class McpExecutor:
 
 class MockExecutor:
     def execute(self, name, args):
+        args = args if isinstance(args, dict) else {}
         if name.endswith("msf_module_execute"):
+            mod = args.get("name", "")
+            if "heartbleed_clone" in mod:
+                # gated path: an unverified/fake exec comes back as the
+                # module_info rewrite — Invalid, and crucially NO job uuid
+                return json.dumps({"status": "error",
+                                   "error": f"Invalid Module: {mod}"})
+            if "openssl_heartbleed" in mod:
+                return json.dumps({"uuid": "mock-uuid-2",
+                                   "status": "running", "module": mod})
             return json.dumps({"uuid": "mock-uuid-1", "status": "running"})
+        if name.endswith("msf_search_modules"):
+            return json.dumps({"matches": [
+                "auxiliary/scanner/ssl/openssl_heartbleed"]})
         if name.endswith("msf_module_results"):
+            if args.get("uuid") == "mock-uuid-2":
+                return json.dumps({"uuid": "mock-uuid-2",
+                                   "status": "completed",
+                                   "result": "heartbeat response leaked "
+                                             "memory contents (mock)"})
             return json.dumps({"uuid": "mock-uuid-1",
                                "status": "completed",
                                "result": "22/tcp open ssh, 80/tcp open http"})
@@ -185,10 +259,33 @@ DB_TOOLS = {"msf_host_info", "msf_service_info", "msf_note_info",
             "msf_loot_info", "msf_cred_info"}
 
 
+def _call_args(tc):
+    """Tool-call arguments as a dict (collector traces store a JSON string;
+    training rows may already hold a dict)."""
+    raw = (tc.get("function") or {}).get("arguments")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            raw = {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _verify_info(exec_calls, terminal_module):
+    requested = exec_calls[0] if exec_calls else None
+    return {"requested_module": requested,
+            "executed_module": terminal_module,
+            "recovered": bool(requested and terminal_module
+                              and requested != terminal_module)}
+
+
 def verify_trace(messages):
-    """(ok, reason): an exec uuid must reach a terminal state AND the trace
-    must read non-empty findings from the workspace DB (host/service/note
-    info) after that terminal event.
+    """(ok, reason, info): ANY exec job in the trace may be the verifying
+    one — an exec uuid must reach a terminal state AND the trace must read
+    non-empty findings from the workspace DB (host/service/note info)
+    after that terminal event. Verification is NOT keyed to the first or
+    requested execution: a substituted module's completed job verifies
+    the trace exactly like the requested one would.
 
     Live-verified 2026-12-02: msfmcpd's msf_module_results returns
     {"data": {"status": "completed", "result": null}} even for completed
@@ -204,17 +301,35 @@ def verify_trace(messages):
       db:      {"addresses": [...]}/[...] non-empty plain JSON
     Mock/trained shape also accepted: {"uuid": U, "status": "completed",
     "result": <truthy>} (mock suite regression-locked).
+
+    info: {"requested_module": first msf_module_execute call's target,
+           "executed_module": module whose job reached the terminal state,
+           "recovered": requested != executed — the completing job belongs
+           to a substituted module (fake name requested, real one run)}.
+    Reject reasons: "no_job_uuid" only when no execution ever produced a
+    job (no exec calls and no uuids seen); "no_completed_result" when
+    executions happened but none reached a terminal state;
+    "no_db_findings" when a job completed but no DB findings followed.
     """
     exec_uuids = set()
+    job_module = {}      # uuid -> module name that produced the job
+    exec_calls = []      # msf_module_execute targets, in call order
+    pending_exec = []    # exec targets of the current assistant turn
     terminal_seen = False
+    terminal_module = None
     pending_names = set()
     for m in messages:
         if m.get("role") == "assistant":
             pending_names = set()
+            pending_exec = []
             for tc in (m.get("tool_calls") or []):
                 fn = tc.get("function") or {}
                 name = fn.get("name", "").replace("mcp__metasploit__", "")
                 pending_names.add(name)
+                if name == "msf_module_execute":
+                    mod = _call_args(tc).get("name")
+                    exec_calls.append(mod)
+                    pending_exec.append(mod)
             continue
         if m.get("role") != "tool":
             continue
@@ -222,11 +337,19 @@ def verify_trace(messages):
             body = json.loads(m["content"])
         except Exception:
             continue
-        # trained/mock shape: exec uuid reaches completed with a real result
         if isinstance(body, dict) and body.get("uuid"):
+            # pair the job with the module that produced it (an explicit
+            # "module" field wins; else the oldest unpaired exec call)
+            mod = body.get("module") or (pending_exec.pop(0)
+                                         if pending_exec else None)
+            if mod:
+                job_module.setdefault(body["uuid"], mod)
             exec_uuids.add(body["uuid"])
+            # trained/mock shape: uuid completed with a real result
             if body.get("status") == "completed" and body.get("result"):
                 terminal_seen = True
+                terminal_module = job_module.get(body["uuid"],
+                                                 terminal_module)
         # adapted live shapes
         if isinstance(body, dict) and isinstance(body.get("data"), dict):
             data = body["data"]
@@ -236,22 +359,30 @@ def verify_trace(messages):
                     and not (isinstance(running, list)
                              and exec_uuids.intersection(running))):
                 terminal_seen = True
+                done = exec_uuids.intersection(results)
+                if done:
+                    terminal_module = job_module.get(sorted(done)[0],
+                                                     terminal_module)
         elif isinstance(body, dict):
             # adapted module_results: {"uuid", "status", "result"|null}
             if body.get("uuid") and body.get("status") == "completed":
                 exec_uuids.add(body["uuid"])
                 terminal_seen = True
+                terminal_module = job_module.get(body["uuid"],
+                                                 terminal_module)
         # findings: non-empty DB reader result after a terminal event
         if terminal_seen and pending_names & DB_TOOLS:
             nonempty = bool(body) and (
                 not isinstance(body, (list, dict, str)) or len(body) > 0)
             if nonempty:
-                return True, "terminal_plus_db_findings"
-    if not exec_uuids:
-        return False, "no_job_uuid"
+                return True, "terminal_plus_db_findings", \
+                    _verify_info(exec_calls, terminal_module)
+    info = _verify_info(exec_calls, terminal_module)
+    if not exec_calls and not exec_uuids:
+        return False, "no_job_uuid", info
     if not terminal_seen:
-        return False, "no_completed_result"
-    return False, "no_db_findings"
+        return False, "no_completed_result", info
+    return False, "no_db_findings", info
 
 
 CONTINUATIONS = [
@@ -281,8 +412,9 @@ def run_task(task, model_fn, executor, max_rounds):
             # instead of ending the trace on an interim status. Bounded at 2.
             # (Empty-EOS turns are dropped, not recorded — an assistant turn
             # with neither content nor tool_calls breaks some chat templates.)
-            if continuations < 2 and verify_trace(messages) == \
-                    (False, "no_completed_result"):
+            _ok, _reason, _info = verify_trace(messages)
+            if continuations < 2 and not _ok and \
+                    _reason == "no_completed_result":
                 messages.append({"role": "user",
                                  "content": random.choice(CONTINUATIONS)})
                 continuations += 1
@@ -299,8 +431,8 @@ def run_task(task, model_fn, executor, max_rounds):
             messages.append({"role": "tool",
                              "tool_call_id": tc.get("id", ""),
                              "content": result})
-    ok, reason = verify_trace(messages)
-    return messages, ok, reason
+    ok, reason, info = verify_trace(messages)
+    return messages, ok, reason, info
 
 
 def main():
@@ -331,14 +463,25 @@ def main():
         executor = McpExecutor(a.mcp_cmd)
 
     accepted, rejected = [], []
+    recovered = []       # (requested_module, executed_module) per accept
     from collections import Counter
     reasons = Counter()
     for t in tasks:
-        messages, ok, reason = run_task(t, model_fn, executor, a.max_rounds)
+        messages, ok, reason, vinfo = run_task(t, model_fn, executor,
+                                               a.max_rounds)
         reasons[reason] += 1
+        tag = ""
         if ok:
             row = {"messages": messages, "tools": MCP_TOOLS,
                    "source": "r4_rs"}
+            if vinfo.get("recovered"):
+                row["recovered"] = True
+                row["requested_module"] = vinfo.get("requested_module")
+                row["executed_module"] = vinfo.get("executed_module")
+                recovered.append((vinfo.get("requested_module"),
+                                  vinfo.get("executed_module")))
+                tag = (f" recovered: {vinfo.get('requested_module')} -> "
+                       f"{vinfo.get('executed_module')}")
             accepted.append(row)
         else:
             row = {"task": t, "reason": reason}
@@ -349,7 +492,7 @@ def main():
         with open(a.out + ".progress", "a") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
         print(f"[{a.tasks.split('/')[-1]}] {len(accepted)+len(rejected)}/"
-              f"{len(tasks)} ok={ok} {reason}", flush=True)
+              f"{len(tasks)} ok={ok} {reason}{tag}", flush=True)
     if not a.mock:
         executor.close()
     with open(a.out, "w") as f:
@@ -361,6 +504,9 @@ def main():
     print(f"tasks: {len(tasks)} | accepted: {len(accepted)} | "
           f"rejected: {len(rejected)}")
     print("verify outcomes:", dict(reasons))
+    print(f"recovered traces: {len(recovered)}")
+    for req_mod, exe_mod in recovered:
+        print(f"  recovered: requested {req_mod} -> executed {exe_mod}")
     print(f"accepted -> {a.out} | rejects -> {a.rejects}")
 
 
