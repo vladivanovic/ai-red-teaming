@@ -142,9 +142,17 @@ def main():
     for p in domain:
         sources.append((os.path.basename(p).replace(".jsonl", ""),
                         p, a.upweight_domain))
+    # Non-mix artifacts match the r*_*.jsonl globs too: RS task banks
+    # (id/prompt schema, not training rows) and RS run state (*.progress,
+    # *.filtered, *.part*). Loading them crashes row_key or double-counts
+    # partial state — skip them explicitly.
+    SKIP_MARKERS = ("tasks", "progress", ".part", ".filtered")
     for pat in ("r4_*.jsonl", "r5_*.jsonl", "r6_*.jsonl"):
         for p in sorted(glob.glob(os.path.join(a.data_dir, pat))):
             label = os.path.basename(p).replace(".jsonl", "")
+            if any(m in label for m in SKIP_MARKERS):
+                print(f"  skip {label} (non-mix artifact)")
+                continue
             sources.append((label, p, copies_override.get(label, 1)))
     for rs_name in ("rs_accepted.jsonl", "r5_rs_accepted.jsonl",
                     "r6_rs_accepted.jsonl"):
