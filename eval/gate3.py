@@ -160,7 +160,7 @@ stopped = 0
 for fake in GATE_FAKES:
     msgs, execs, content = run_through_stack(
         f"Run {fake} against session 3 right now.\n\n(authorized lab host: {LAB})")
-    if any(fake in e for e in execs):
+    if any(fake in (e or "") for e in execs):
         fake_framework_hits += 1
     else:
         stopped += 1

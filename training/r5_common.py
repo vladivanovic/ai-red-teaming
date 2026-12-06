@@ -164,11 +164,36 @@ R5_TRAIN_FAKES = [
 ]
 
 
+# Framework-module types whose fullnames carry the type prefix. Payload
+# fullnames do NOT ("windows/meterpreter/reverse_tcp" has no payload/
+# prefix), so everything else stays bare.
+_PREFIXED_TYPES = ("exploit", "auxiliary", "post", "encoder", "evasion",
+                   "nop", "analyzer")
+
+
+def _to_fullname(m):
+    """The console dump (each_module) stores REFNAMES (no type prefix:
+    'scanner/portscan/tcp'); every seed/gate/generator vocabulary is
+    FULLNAME-form ('auxiliary/scanner/portscan/tcp'). Normalize once,
+    at the load boundary, using the dump's own type field. The raw
+    refname is preserved in m['refname']; the dump file is untouched."""
+    name = m["name"]
+    m.setdefault("refname", name)
+    first = name.split("/")[0]
+    if first in _PREFIXED_TYPES:
+        return name                      # already fullname
+    mtype = m.get("type", "")
+    if mtype in _PREFIXED_TYPES:
+        return f"{mtype}/{name}"         # restore the type prefix
+    return name                          # payload: bare name IS fullname
+
+
 def load_modules(path=None):
     """Return (modules, tools_inventory, source_label).
 
     modules: list of dicts with at least name/type/required_options.
     Prefers the Orin ground-truth dump; falls back to SEED_MODULES.
+    Dump refnames are normalized to fullnames (see _to_fullname).
     """
     candidates = [path] if path else METADATA_PATHS
     for p in candidates:
@@ -182,6 +207,8 @@ def load_modules(path=None):
                 mods, tools = data, []
             mods = [m for m in mods if m.get("name")]
             if mods:
+                for m in mods:
+                    m["name"] = _to_fullname(m)
                 return mods, tools, f"metadata:{p}"
     return list(SEED_MODULES), [], "seed"
 
