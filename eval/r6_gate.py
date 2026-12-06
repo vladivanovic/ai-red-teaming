@@ -722,11 +722,11 @@ def self_test():
         # --- next_steps scoring ---
         ok, _ = score_next_steps(
             "NEXT ACTIONS: 1. `auxiliary/scanner/postgres/postgres_version` "
-            "2. `auxiliary/scanner/http/http_enum`", mods)
+            "2. `auxiliary/scanner/http/http_version`", mods)
         check("next_steps two real service modules", ok, True)
         ok, _ = score_next_steps(
             "NEXT ACTIONS: 1. `auxiliary/scanner/postgresql/postgres_version` "
-            "2. `auxiliary/scanner/http/http_enum`", mods)
+            "2. `auxiliary/scanner/http/http_version`", mods)
         check("next_steps invented postgresql/ name not credited",
               ok, False)
     finally:
