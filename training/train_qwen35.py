@@ -374,7 +374,7 @@ def run_train(args):
         # NOTE: group_by_length deliberately absent — TRL 1.15's SFTConfig does
         # NOT accept it (TypeError; same crash as v6 phase-2). It's a speed knob
         # only; correctness is unaffected. Max's Mac TRL accepts it — Orin does not.
-        max_length=32768,
+        max_length=65536,  # r6 GO: 64K cap (r6_train max row = 28,873 tok — no truncation delta vs 32K, guard for future rounds)
         report_to=[],
         seed=args.seed,
     )
