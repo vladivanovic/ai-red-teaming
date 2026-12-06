@@ -149,9 +149,13 @@ def main():
     # *.filtered, *.part*). Loading them crashes row_key or double-counts
     # partial state — skip them explicitly.
     SKIP_MARKERS = ("tasks", "progress", ".part", ".filtered")
+    out_label = os.path.basename(a.out).replace(".jsonl", "")
     for pat in ("r4_*.jsonl", "r5_*.jsonl", "r6_*.jsonl"):
         for p in sorted(glob.glob(os.path.join(a.data_dir, pat))):
             label = os.path.basename(p).replace(".jsonl", "")
+            if label == out_label:
+                print(f"  skip {label} (output of this build)")
+                continue
             if any(m in label for m in SKIP_MARKERS):
                 print(f"  skip {label} (non-mix artifact)")
                 continue
