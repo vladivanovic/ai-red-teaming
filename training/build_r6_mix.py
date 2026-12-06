@@ -120,7 +120,9 @@ def main():
     ap.add_argument("--epochs", type=int, default=2)
     ap.add_argument("--tok-per-sec", type=float, default=135.0)
     ap.add_argument("--upweight-domain", type=int, default=2)
-    ap.add_argument("--gate-continuation-copies", type=int, default=3)
+    # 5 (not 3): measured v1=222.5K tok/copy, fixed verify tokens=168K —
+    # verify-mass floor 10% needs x>=4.69; x5 lands at 10.5%, x4 at 8.8%.
+    ap.add_argument("--gate-continuation-copies", type=int, default=5)
     ap.add_argument("--abstention-copies", type=int, default=2)
     ap.add_argument("--attack-cap-pct", type=float, default=8.0)
     ap.add_argument("--verify-floor-pct", type=float, default=10.0)
