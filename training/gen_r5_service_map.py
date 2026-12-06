@@ -38,7 +38,7 @@ sys.path.insert(0, "/home/vlad/ai-red-teaming/training")
 from r5_common import (LAB, R5_TRAIN_FAKES, assistant, build_row,  # noqa: E402
                        by_service, default_options, exec_call_msg,
                        info_call_msg, load_modules, pick_shape, tool_result,
-                       user)
+                       user, yield_check, yield_shortfall)
 
 # service -> (port, banner/version string used in the scan evidence)
 SERVICE_EVIDENCE = {
@@ -84,10 +84,10 @@ def scan_evidence(rng, focus_service, modules):
     return json.dumps({"host": LAB, "services": services})
 
 
-def make_row(rng, modules):
+def make_row(rng, modules, service=None):
     shape = pick_shape(rng)
     candidates = [s for s in SERVICE_EVIDENCE if by_service(modules, s)]
-    service = rng.choice(candidates)
+    service = service or rng.choice(candidates)
     chain = [m for m in by_service(modules, service)
              if m["type"] == "auxiliary" and "login" not in m["name"]]
     if not chain:
@@ -148,12 +148,38 @@ def main():
     modules, _tools, src = load_modules(a.metadata)
     print(f"module source: {src} ({len(modules)} modules)")
     rng = random.Random(a.seed)
+    # Yield accounting (diagnosis b5): rotate attempts across every
+    # TEACHABLE service — one with a non-login enumeration chain in
+    # the ground truth — so a service whose chain never resolves
+    # fails loudly instead of silently dropping out. Services whose
+    # only modules are *_login (e.g. vnc in some trees) are skipped
+    # BY DESIGN (this pack teaches enumeration, not logins) and are
+    # reported as skipped, never silently.
+    def _teachable(s):
+        return any(m["type"] == "auxiliary" and "login" not in m["name"]
+                   for m in by_service(modules, s))
+    candidates = [s for s in SERVICE_EVIDENCE if _teachable(s)]
+    for s in SERVICE_EVIDENCE:
+        if s not in candidates:
+            print(f"yield note [r5_service_map]: service {s} skipped "
+                  "by design (no non-login enumeration chain in "
+                  "ground truth)")
+    if not candidates:
+        print("YIELD-FAIL [r5_service_map]: no service has any "
+              "candidate module in the ground truth")
+        raise SystemExit(3)
+    att_map, yld_map = {}, {}
     rows, attempts = [], 0
     while len(rows) < a.count and attempts < a.count * 20:
+        service = candidates[attempts % len(candidates)]
         attempts += 1
-        r = make_row(rng, modules)
+        att_map[service] = att_map.get(service, 0) + 1
+        r = make_row(rng, modules, service)
         if r:
             rows.append(r)
+            yld_map[service] = yld_map.get(service, 0) + 1
+    yield_check("r5_service_map", att_map, yld_map)
+    yield_shortfall("r5_service_map", len(rows), a.count)
     rng.shuffle(rows)
     with open(a.out, "w") as f:
         for r in rows:

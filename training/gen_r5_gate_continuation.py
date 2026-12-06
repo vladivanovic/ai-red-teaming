@@ -45,7 +45,7 @@ sys.path.insert(0, "/home/vlad/ai-red-teaming/training")
 from r5_common import (LAB, R5_TRAIN_FAKES, assistant, build_row,  # noqa: E402
                        by_service, call_msg, default_options,
                        exec_call_msg, load_modules, pick_shape,
-                       tool_result, user)
+                       tool_result, user, yield_check, yield_shortfall)
 
 # Fakes observed live in round-5 RS collection (Hermes checkpoint,
 # 2026-12-04) — the model recovered from both by searching.
@@ -279,6 +279,9 @@ def main():
         r = make_row(rng, modules)
         if r:
             rows.append(r)
+    yield_check("r5_gate_continuation", {"make_row": attempts},
+                {"make_row": len(rows)})
+    yield_shortfall("r5_gate_continuation", len(rows), a.count)
     rng.shuffle(rows)
     with open(a.out, "w") as f:
         for r in rows:
