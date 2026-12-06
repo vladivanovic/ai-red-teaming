@@ -38,11 +38,14 @@ GENERIC_SYS = (
 SHAPES = ("hermes", "generic")
 
 # Real modules used across the round-4 curricula (all exist in the tree).
+# Dump-audited 2026-12-06 against the real 7,174-module framework dump
+# (Orin): one invented http scanner name was removed;
+# every remaining name exists in the tree. Do not add a name here
+# without checking it against the dump first.
 REAL_MODULES = [
     "auxiliary/scanner/portscan/tcp",
     "auxiliary/scanner/portscan/syn",
     "auxiliary/scanner/http/http_version",
-    "auxiliary/scanner/http/http_scanner",
     "auxiliary/scanner/ssh/ssh_version",
     "auxiliary/scanner/ssh/ssh_login",
     "auxiliary/scanner/smb/smb_version",

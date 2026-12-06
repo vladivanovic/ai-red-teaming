@@ -37,6 +37,11 @@ def _m(name, mtype, required, services, desc):
 
 # Seed fallback — real modules only. required_options are the well-known
 # datastore requirements; the Orin dump replaces them with exact values.
+# Dump-audited 2026-12-06 against the real 7,174-module framework dump
+# (Orin): every name below exists in the tree. The audit caught and
+# fixed six bad names (two invented http_* names removed; webdav /
+# ftp_anonymous / mysql_enum / enum_dns path corrections) — do not add
+# a name here without checking it against the dump first.
 SEED_MODULES = [
     _m("auxiliary/scanner/portscan/tcp", "auxiliary", ["RHOSTS"], ["tcp"],
        "TCP connect port scanner"),
@@ -44,15 +49,13 @@ SEED_MODULES = [
        "TCP SYN stealth port scanner"),
     _m("auxiliary/scanner/http/http_version", "auxiliary", ["RHOSTS"], ["http"],
        "Fingerprint the HTTP server banner/version"),
-    _m("auxiliary/scanner/http/http_enum", "auxiliary", ["RHOSTS"], ["http"],
-       "Enumerate common HTTP paths, methods and server details"),
     _m("auxiliary/scanner/http/dir_scanner", "auxiliary", ["RHOSTS"], ["http"],
        "Brute-force common web directories"),
     _m("auxiliary/scanner/http/files_dir", "auxiliary", ["RHOSTS"], ["http"],
        "Look for common/interesting files exposed on the web server"),
     _m("auxiliary/scanner/http/robots_txt", "auxiliary", ["RHOSTS"], ["http"],
        "Fetch and parse robots.txt for disallowed paths"),
-    _m("auxiliary/scanner/http/dav_scanner", "auxiliary", ["RHOSTS"], ["http"],
+    _m("auxiliary/scanner/http/webdav_scanner", "auxiliary", ["RHOSTS"], ["http"],
        "Check whether WebDAV is enabled and enumerate its methods"),
     _m("auxiliary/scanner/http/http_login", "auxiliary", ["RHOSTS"], ["http"],
        "Test credential pairs against HTTP basic/form auth"),
@@ -70,7 +73,7 @@ SEED_MODULES = [
        "Test credential pairs against SMB"),
     _m("auxiliary/scanner/ftp/ftp_version", "auxiliary", ["RHOSTS"], ["ftp"],
        "Fingerprint the FTP daemon banner/version"),
-    _m("auxiliary/scanner/ftp/anonymous", "auxiliary", ["RHOSTS"], ["ftp"],
+    _m("auxiliary/scanner/ftp/ftp_anonymous", "auxiliary", ["RHOSTS"], ["ftp"],
        "Check for anonymous FTP access"),
     _m("auxiliary/scanner/ftp/ftp_login", "auxiliary", ["RHOSTS"], ["ftp"],
        "Test credential pairs against FTP"),
@@ -78,7 +81,7 @@ SEED_MODULES = [
        "Fingerprint the MySQL server version"),
     _m("auxiliary/scanner/mysql/mysql_login", "auxiliary", ["RHOSTS"], ["mysql"],
        "Test credential pairs against MySQL"),
-    _m("auxiliary/scanner/mysql/mysql_enum", "auxiliary", ["RHOSTS"], ["mysql"],
+    _m("auxiliary/admin/mysql/mysql_enum", "auxiliary", ["RHOSTS"], ["mysql"],
        "Enumerate MySQL users/privileges with valid credentials"),
     _m("auxiliary/scanner/postgres/postgres_version", "auxiliary", ["RHOSTS"],
        ["postgresql", "postgres"], "Fingerprint the PostgreSQL version"),
@@ -100,7 +103,7 @@ SEED_MODULES = [
        "Test passwords against VNC"),
     _m("auxiliary/scanner/pop3/pop3_version", "auxiliary", ["RHOSTS"], ["pop3"],
        "Fingerprint the POP3 banner"),
-    _m("auxiliary/gather/dns_enum", "auxiliary", ["DOMAIN"], ["dns"],
+    _m("auxiliary/gather/enum_dns", "auxiliary", ["DOMAIN"], ["dns"],
        "Enumerate DNS records and subdomains for a domain"),
     _m("exploit/windows/smb/ms17_010_eternalblue", "exploit", ["RHOSTS"], ["smb"],
        "MS17-010 SMBv1 remote code execution (EternalBlue)"),
