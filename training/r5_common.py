@@ -174,12 +174,38 @@ _PREFIXED_TYPES = ("exploit", "auxiliary", "post", "encoder", "evasion",
                    "nop", "analyzer")
 
 
+# Refname first segments that occur ONLY in the auxiliary tree
+# (scanner/admin/gather/dos/fuzzers/server/sniffer/spoof/vsploit/
+# analyze/sqli/client/crawler). Exploit, post and payload refnames
+# all start with platform/language segments (windows, linux, multi,
+# cmd, php, ...) that collide across classes, so those can NEVER be
+# reconstructed from a legacy dump — see _to_fullname.
+_AUX_FAMILIES = frozenset({
+    "scanner", "admin", "gather", "dos", "fuzzers", "server",
+    "sniffer", "spoof", "vsploit", "analyze", "sqli", "client",
+    "crawler",
+})
+
+
 def _to_fullname(m):
     """The console dump (each_module) stores REFNAMES (no type prefix:
     'scanner/portscan/tcp'); every seed/gate/generator vocabulary is
     FULLNAME-form ('auxiliary/scanner/portscan/tcp'). Normalize once,
     at the load boundary, using the dump's own type field. The raw
-    refname is preserved in m['refname']; the dump file is untouched."""
+    refname is preserved in m['refname']; the dump file is untouched.
+
+    LEGACY DUMPS: dumps written before the 2026-12-06 dump-script fix
+    (e.g. the committed 6c961c7 dump) store the refname's first
+    segment as 'type' ("scanner", "linux", ...) — not a module class
+    at all, despite the dump format's contract. For those, the class
+    prefix is recoverable ONLY for auxiliary modules, whose refname
+    families (_AUX_FAMILIES) are disjoint from every other class's;
+    their type is normalized to "auxiliary" as well. Exploit/post/
+    payload entries in a legacy dump are left as-is: consumers that
+    need them (by_type) will find none, yield accounting fails the
+    build loudly, and the remedy is to re-dump with the fixed
+    dump_msf_metadata.py — never to guess a class from a platform
+    segment."""
     name = m["name"]
     m.setdefault("refname", name)
     first = name.split("/")[0]
@@ -188,6 +214,9 @@ def _to_fullname(m):
     mtype = m.get("type", "")
     if mtype in _PREFIXED_TYPES:
         return f"{mtype}/{name}"         # restore the type prefix
+    if first in _AUX_FAMILIES:
+        m["type"] = "auxiliary"         # legacy dump: sound for aux
+        return f"auxiliary/{name}"
     return name                          # payload: bare name IS fullname
 
 

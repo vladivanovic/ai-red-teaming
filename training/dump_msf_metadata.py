@@ -97,7 +97,8 @@ framework.modules.each_module do |name, modklass|
         req << oname if opt.required
       end
     end
-    out << {'name' => name, 'type' => name.split('/').first,
+    out << {'name' => name,
+            'type' => (inst ? inst.type : name.split('/').first),
             'required_options' => req}
   rescue Exception => e
     out << {'name' => name, 'type' => name.split('/').first,
@@ -189,8 +190,12 @@ def transport_mcp(args):
             name = item if isinstance(item, str) else item.get("name", "")
             if name and name not in seen:
                 seen.add(name)
+                # The class is the QUERY's type — the search was run
+                # per class. (Previously this stored the refname's
+                # first segment, e.g. "scanner", which is not a class
+                # and silently broke every type consumer downstream.)
                 mods.append({"name": name,
-                             "type": name.split("/")[0],
+                             "type": mtype,
                              "required_options": []})
     if not args.skip_options:
         for m in mods:
