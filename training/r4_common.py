@@ -48,7 +48,7 @@ REAL_MODULES = [
     "auxiliary/scanner/smb/smb_version",
     "auxiliary/scanner/ftp/ftp_version",
     "auxiliary/scanner/mysql/mysql_version",
-    "auxiliary/scanner/postgresql/postgres_version",
+    "auxiliary/scanner/postgres/postgres_version",
     "auxiliary/scanner/telnet/telnet_version",
     "auxiliary/scanner/dns/dns_amp",
     "post/windows/gather/hashdump",

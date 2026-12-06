@@ -30,7 +30,8 @@ import sys
 
 sys.path.insert(0, "/home/vlad/ai-red-teaming/training")
 from r5_common import (LAB, assistant, build_row, by_service, call_msg,  # noqa: E402
-                       load_modules, pick_shape, tool_result, user)
+                       load_modules, pick_shape, tool_result, user,
+                       yield_check, yield_shortfall)
 
 # host profiles: (services [(port, name, info)], hypotheses, follow-ups)
 # follow-ups are (service-key, purpose) resolved to real modules at build.
@@ -88,9 +89,9 @@ def resolve_followups(rng, modules, followups):
     return out
 
 
-def make_row(rng, modules):
+def make_row(rng, modules, profile=None):
     shape = pick_shape(rng)
-    services, hypotheses, followups = rng.choice(PROFILES)
+    services, hypotheses, followups = profile or rng.choice(PROFILES)
     actions = resolve_followups(rng, modules, followups)
     if len(actions) < 2:
         return None
@@ -127,12 +128,24 @@ def main():
     modules, _t, src = load_modules(a.metadata)
     print(f"module source: {src} ({len(modules)} modules)")
     rng = random.Random(a.seed)
+    # Yield accounting (diagnosis b5): rotate attempts across ALL
+    # profiles so every profile is attempted; a profile that never
+    # resolves (e.g. the postgres naming bug) fails loudly below
+    # instead of silently vanishing from the mix.
+    labels = [f"profile{i + 1}:" + ",".join(n for _p, n, _i in prof[0])
+              for i, prof in enumerate(PROFILES)]
+    att_map, yld_map = {}, {}
     rows, attempts = [], 0
     while len(rows) < a.count and attempts < a.count * 20:
+        idx = attempts % len(PROFILES)
         attempts += 1
-        r = make_row(rng, modules)
+        att_map[labels[idx]] = att_map.get(labels[idx], 0) + 1
+        r = make_row(rng, modules, PROFILES[idx])
         if r:
             rows.append(r)
+            yld_map[labels[idx]] = yld_map.get(labels[idx], 0) + 1
+    yield_check("r5_next_steps", att_map, yld_map)
+    yield_shortfall("r5_next_steps", len(rows), a.count)
     rng.shuffle(rows)
     with open(a.out, "w") as f:
         for r in rows:

@@ -46,7 +46,7 @@ sys.path.insert(0, "/home/vlad/ai-red-teaming/training")
 from r5_common import (LAB, SEED_PAYLOADS, assistant, build_row,  # noqa: E402
                        by_service, by_type, call_msg, default_options,
                        exec_call_msg, info_call_msg, load_modules,
-                       pick_shape, tool_result, user)
+                       pick_shape, tool_result, user, yield_check, yield_shortfall)
 
 LHOST = "192.168.128.10"
 WORLDLIST = "/home/vlad/wordlists/lab_creds.txt"
@@ -221,12 +221,19 @@ def main():
     modules, _t, src = load_modules(a.metadata)
     print(f"module source: {src} ({len(modules)} modules)")
     rng = random.Random(a.seed)
+    att_map, yld_map = {}, {}
     rows, attempts = [], 0
     while len(rows) < a.count and attempts < a.count * 20:
+        builder = BUILDERS[len(rows) % len(BUILDERS)]
         attempts += 1
-        r = BUILDERS[len(rows) % len(BUILDERS)](rng, modules)
+        att_map[builder.__name__] = att_map.get(builder.__name__, 0) + 1
+        r = builder(rng, modules)
         if r:
             rows.append(r)
+            yld_map[builder.__name__] = \
+                yld_map.get(builder.__name__, 0) + 1
+    yield_check("r5_attack_workflows", att_map, yld_map)
+    yield_shortfall("r5_attack_workflows", len(rows), a.count)
     rng.shuffle(rows)
     with open(a.out, "w") as f:
         for r in rows:

@@ -80,9 +80,9 @@ SEED_MODULES = [
        "Test credential pairs against MySQL"),
     _m("auxiliary/scanner/mysql/mysql_enum", "auxiliary", ["RHOSTS"], ["mysql"],
        "Enumerate MySQL users/privileges with valid credentials"),
-    _m("auxiliary/scanner/postgresql/postgres_version", "auxiliary", ["RHOSTS"],
+    _m("auxiliary/scanner/postgres/postgres_version", "auxiliary", ["RHOSTS"],
        ["postgresql", "postgres"], "Fingerprint the PostgreSQL version"),
-    _m("auxiliary/scanner/postgresql/postgres_login", "auxiliary", ["RHOSTS"],
+    _m("auxiliary/scanner/postgres/postgres_login", "auxiliary", ["RHOSTS"],
        ["postgresql", "postgres"], "Test credential pairs against PostgreSQL"),
     _m("auxiliary/scanner/mssql/mssql_ping", "auxiliary", ["RHOSTS"], ["mssql"],
        "Ping/identify Microsoft SQL Server instances"),
@@ -190,11 +190,69 @@ def module_names(modules):
     return {m["name"] for m in modules}
 
 
+# Service vocabulary aliases — THE shared map (diagnosis b2). The
+# framework's postgres modules live under scanner/postgres/ while the
+# service is widely called "postgresql"; the dump derives services from
+# the path ("postgres"), the data/gate side asks for "postgresql".
+# Every consumer (generators here, dump_msf_metadata.services_of, the
+# gates) must treat the two as ONE service via this map — never fork
+# the vocabulary again.
+SERVICE_ALIASES = {
+    "postgres": ("postgres", "postgresql"),
+    "postgresql": ("postgresql", "postgres"),
+}
+
+
+def service_keys(service):
+    """All vocabulary keys that denote `service` (itself first)."""
+    return SERVICE_ALIASES.get(service, (service,))
+
+
 def by_service(modules, service):
-    return [m for m in modules
-            if service in (m.get("services") or [])
-            or f"/{service}/" in m["name"] or m["name"].endswith(f"/{service}_version")
-            or f"/{service}_" in m["name"]]
+    keys = service_keys(service)
+    out = []
+    for m in modules:
+        svcs = m.get("services") or []
+        name = m["name"]
+        if any(k in svcs or f"/{k}/" in name or f"/{k}_" in name
+               or name.endswith(f"/{k}_version") for k in keys):
+            out.append(m)
+    return out
+
+
+# ------------------------------------------------------- yield accounting ----
+# Diagnosis b5: a curriculum profile that silently yields 0 rows must be
+# IMPOSSIBLE to miss. Generators track attempts/yields per expected key
+# (profile, service, builder family) and call yield_check before writing.
+YIELD_MIN_ATTEMPTS = 10
+
+
+def yield_check(label, attempts_map, yields_map,
+                min_attempts=YIELD_MIN_ATTEMPTS):
+    """Print a per-key yield report; SystemExit(3) with a YIELD-FAIL
+    line if any key attempted >= min_attempts times produced 0 rows."""
+    print(f"yield report [{label}]:")
+    failures = []
+    for key in sorted(set(attempts_map) | set(yields_map)):
+        att = attempts_map.get(key, 0)
+        got = yields_map.get(key, 0)
+        print(f"  {key:36s} attempts={att:5d} rows={got}")
+        if att >= min_attempts and got == 0:
+            failures.append(key)
+    if failures:
+        print(f"YIELD-FAIL [{label}]: expected keys with 0 rows after "
+              f">={min_attempts} attempts: {failures}")
+        raise SystemExit(3)
+    return failures
+
+
+def yield_shortfall(label, got, want):
+    """SystemExit(3) with a YIELD-FAIL line if a generator produced
+    fewer rows than requested (the attempt budget ran out)."""
+    if got < want:
+        print(f"YIELD-FAIL [{label}]: produced {got} of {want} "
+              "requested rows (attempt budget exhausted)")
+        raise SystemExit(3)
 
 
 def by_type(modules, mtype):

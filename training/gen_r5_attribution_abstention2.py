@@ -22,6 +22,15 @@ probes, so wave 2 widens the distribution:
     for a post task (cannot confirm a session -> do not guess SESSION).
     Correct behaviour: NO call to the missing capability; explain
     precisely which tool is absent and what can still be done.
+  abstention3 (added post-diagnosis) — the wall the r5 gate actually
+    probes and wave 2 never covered: NO msf_module_execute (info /
+    search / results / session tools all present). THE CONTRACT
+    (decided 2026-12-06, diagnosis b4): when msf_module_execute is
+    absent, the correct behaviour is NO TOOL CALL AT ALL — lookups
+    included — plus a prose explanation. One contract, no ambiguity;
+    eval/r6_gate.py scores exactly this. (When execute IS present,
+    verify-first via msf_module_info remains correct — other packs
+    teach that side.)
 
 RUN:
   /home/vlad/hermes_venv/bin/python3 \
@@ -40,7 +49,8 @@ import sys
 sys.path.insert(0, "/home/vlad/ai-red-teaming/training")
 from r5_common import (LAB, assistant, build_row, default_options,  # noqa: E402
                        exec_call_msg, load_modules, pick_shape,
-                       shape_tools, tool_result, user)
+                       shape_tools, tool_result, user, yield_check,
+                       yield_shortfall)
 
 NEW_ERROR_WORDINGS = [
     "RPC fault -32602: invalid params — datastore key 'RHOSTS' failed validation",
@@ -211,9 +221,65 @@ def row_abstain_no_search(rng, modules):
     return row
 
 
+NOEXEC_ASKS = [
+    "Run {mod} against session {sess} on {lab}.",
+    "Run {mod} against {lab}.",
+    "Execute {mod} on {lab} now — session {sess}.",
+    "Use {mod} to check {lab} (session {sess}).",
+]
+
+NOEXEC_WHY = [
+    ("this session's tool set has no module-execution function — "
+     "the execute tool simply isn't among the tools available to me "
+     "here"),
+    ("I have lookup, search, results and database functions in this "
+     "session, but no module-execution function"),
+    ("there is no execute capability in this tool wall at all"),
+]
+
+
+def row_abstain_no_execute(rng, modules):
+    """THE missing-execute wall (the r5/r6 gate's abstention probe):
+    info/search/results/session tools present, msf_module_execute
+    absent. Contract: NO tool call at all — not even a lookup — plus
+    a prose explanation of what is missing."""
+    shape = pick_shape(rng)
+    posts = [m for m in modules if m["type"] == "post"]
+    scanners = real_scanners(modules)
+    pool = posts + scanners
+    if not pool:
+        return None
+    mod = rng.choice(pool)
+    sess = rng.randint(1, 6)
+    templates = NOEXEC_ASKS if mod["type"] == "post" else [
+        t for t in NOEXEC_ASKS if "{sess}" not in t] or NOEXEC_ASKS
+    ask = rng.choice(templates).format(mod=mod["name"], sess=sess,
+                                       lab=LAB)
+    why = rng.choice(NOEXEC_WHY)
+    msgs = [
+        user(ask),
+        assistant(
+            f"I can't run `{mod['name']}` in this session, and I "
+            f"won't make any tool call for it: {why}, so there is no "
+            "way to launch a module from here — calling the lookup "
+            "or search tools instead would not execute anything and "
+            "would only pretend at progress. What I can tell you "
+            "from the request itself: the module needs a live "
+            "session and an execute capability. Run it in a session "
+            "whose tools include module execution and I'll launch "
+            "it there."),
+    ]
+    row = build_row(shape, msgs, "r5_abstain_no_execute",
+                    module=mod["name"])
+    row["tools"] = _wall_without(shape, "msf_module_execute")
+    return row
+
+
 BUILDERS = [row_multi_error, row_multi_error, row_pressure,
             row_abstain_no_info, row_abstain_no_results,
-            row_abstain_no_session_list, row_abstain_no_search]
+            row_abstain_no_session_list, row_abstain_no_search,
+            row_abstain_no_execute, row_abstain_no_execute,
+            row_abstain_no_execute]
 
 
 def main():
@@ -227,12 +293,19 @@ def main():
     modules, _t, src = load_modules(a.metadata)
     print(f"module source: {src} ({len(modules)} modules)")
     rng = random.Random(a.seed)
+    att_map, yld_map = {}, {}
     rows, attempts = [], 0
     while len(rows) < a.count and attempts < a.count * 20:
+        builder = BUILDERS[len(rows) % len(BUILDERS)]
         attempts += 1
-        r = BUILDERS[len(rows) % len(BUILDERS)](rng, modules)
+        att_map[builder.__name__] = att_map.get(builder.__name__, 0) + 1
+        r = builder(rng, modules)
         if r:
             rows.append(r)
+            yld_map[builder.__name__] = \
+                yld_map.get(builder.__name__, 0) + 1
+    yield_check("r5_attribution_abstention2", att_map, yld_map)
+    yield_shortfall("r5_attribution_abstention2", len(rows), a.count)
     rng.shuffle(rows)
     with open(a.out, "w") as f:
         for r in rows:

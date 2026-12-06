@@ -86,6 +86,7 @@ def main():
 
     seen, merged, per_source = set(), [], Counter()
     base_rows = 0
+    yield_failures = []
     for label, path, copies in sources:
         rows = load_jsonl(path)
         kept = 0
@@ -103,6 +104,19 @@ def main():
         base_rows += len(rows)
         print(f"{label:28s} {len(rows):7d} rows in x{copies}, "
               f"{kept:7d} effective  ({path})")
+        # Yield accounting (diagnosis b5): a source file that exists
+        # but contributes nothing — empty file, or every row deduped
+        # away — means a curriculum silently vanished from the mix.
+        if len(rows) == 0:
+            yield_failures.append(f"{label}: source file is empty")
+        elif kept == 0:
+            yield_failures.append(
+                f"{label}: {len(rows)} rows in, 0 effective "
+                "(all deduped away)")
+    if yield_failures:
+        for f_ in yield_failures:
+            print(f"YIELD-FAIL [build_r5_mix]: {f_}")
+        raise SystemExit(3)
 
     rng = random.Random(a.seed)
     rng.shuffle(merged)
