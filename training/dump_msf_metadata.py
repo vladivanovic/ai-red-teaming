@@ -50,10 +50,26 @@ SERVICE_HINTS = ("http", "ssh", "smb", "ftp", "mysql", "postgresql", "postgres",
                  "mssql", "telnet", "rdp", "snmp", "vnc", "pop3", "dns",
                  "redis", "mongodb", "ldap", "kerberos", "winrm")
 
+# Service vocabulary aliases — mirror of r5_common.SERVICE_ALIASES (the
+# shared map; diagnosis b2). The framework path is scanner/postgres/,
+# the service is a.k.a. "postgresql": a module derived as one must be
+# findable under the other, so services_of emits BOTH keys.
+try:
+    from r5_common import SERVICE_ALIASES
+except Exception:  # standalone use outside the training dir
+    SERVICE_ALIASES = {"postgres": ("postgres", "postgresql"),
+                       "postgresql": ("postgresql", "postgres")}
+
 
 def services_of(name):
-    return [s for s in SERVICE_HINTS if f"/{s}" in name or f"/{s}_" in name
+    svcs = [s for s in SERVICE_HINTS if f"/{s}" in name or f"/{s}_" in name
             or name.endswith(f"/{s}")]
+    out = list(svcs)
+    for s in svcs:
+        for alias in SERVICE_ALIASES.get(s, ()):
+            if alias not in out:
+                out.append(alias)
+    return out
 
 
 # ---------------------------------------------------------------- mock ----
