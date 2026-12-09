@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Round-6 eval (pre-registered in ROUND6-SPEC, post-training): serve 3 candidates
-# on :8001, run the 4 gates each, restore serving on the shipped blend.
+# on :8001, run the 4 gates each, restore serving via `docker start mjolnir-v9`.
+# PROVENANCE (2026-12-09): the pre-existing mjolnir-v9 was mounted on
+# qwen_r4/final (r4 solo) since its creation 2026-12-03 — the blend was never
+# deployed; this script's original "restore on the shipped blend" comment was
+# a mislabel (restored serving = r4 solo). The ablation launcher
+# (run_r6ab_eval.sh) replaces this with a recreate-on-blend restore, verified
+# from the mounted adapter's weights sha256.
 # Candidates (Vlad-approved GO): r6 alone / 70-30 r6*sharpen2 / shipped r4 blend (baseline).
 # Gates: test_mcp_gate.py, eval/battery.py, eval/r7_gate.py, eval/gate3.py
 # (Distinct from training/run_r6_gates.sh, the pre-training re-gate runner.)
