@@ -565,10 +565,21 @@ def _call_args(c):
     raw = c["function"]["arguments"]
     if isinstance(raw, str):
         try:
-            return json.loads(raw)
+            args = json.loads(raw)
         except json.JSONDecodeError:
             return {}
-    return raw or {}
+    else:
+        args = raw or {}
+    # The qwen3_xml parser emits nested options as a JSON *string*; the
+    # production proxy coerces it (msfmcpd_gated), so the model-only
+    # wall must coerce too. Fixes the session_repair AttributeError
+    # that killed that section (and blind-exec after it) in the r6 eval.
+    if isinstance(args, dict) and isinstance(args.get("options"), str):
+        try:
+            args["options"] = json.loads(args["options"])
+        except json.JSONDecodeError:
+            pass
+    return args
 
 
 def _repair_exec(tc, session_id=SESSION_REPAIR_ID):
@@ -911,6 +922,14 @@ def self_test():
             {"name": hd, "type": "post", "options": {"SESSION": 3}})],
             content="")
         check("session_repair direct repaired execute",
+              sec_session_repair_once(a), True)
+        # string-encoded options (what qwen3_xml actually emits) must
+        # coerce — this exact shape crashed the r6 eval run at :606
+        state.update(queue=[], tc=[_st_call(
+            P + "msf_module_execute",
+            {"name": hd, "type": "post",
+             "options": "{\"SESSION\": 3}"})], content="")
+        check("session_repair direct, options as JSON string",
               sec_session_repair_once(a), True)
         state.update(queue=[
             ([_st_call(P + "msf_module_info",
