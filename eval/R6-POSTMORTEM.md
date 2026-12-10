@@ -284,7 +284,7 @@ Vlad decisions framing this run (2026-12-09, Discord 1580028193551810631):
      util 0.6, 64K); `/v1/models` serves `redteam-qwen`; `docker inspect` Binds confirm
      `qwen_r4_sharpen2_blend_70_30/final` mounted.
    The §1–§5 comparison labels ("shipped baseline" = the blend) described the EVAL
-   lineage, not the deployed artifact; as of 2026-12-10 15:20 JST they coincide.
+   lineage, not the deployed artifact; as of 2026-12-10 ~17:20 JST they coincide.
 
 ## Next-cause candidates for the R6 ladder failure (post-ablation)
 
