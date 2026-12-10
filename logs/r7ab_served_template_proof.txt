@@ -1,0 +1,5 @@
+served(base) chat_template bytes: 7756
+served eos_token: <|im_end|> | pad_token: <|endoftext|>
+generation_config.json in /models/base: False
+generation_config.json in /models/adapter: False
+chat_template.jinja in /models/adapter: False
