@@ -232,3 +232,68 @@ If long-context replay is still wanted after the ablation, regenerate the rows w
 Hermes desktop surface. Expected result if the ablation is right: ladder returns toward
 baseline (10/10-class) while keeping the r6 encoding wins (attribution/anchoring 5/5,
 service_map ≥14/20); abstention 0/5 should be unaffected — it never passed for anyone.
+
+---
+
+# ADDENDUM (2026-12-10): R6AB ablation eval — hypothesis REFUTED
+
+Round-6 ablation run (`qwen_r6_ablated`: longctx family dropped per §5, fresh LoRA from
+base, 2 epochs, 64K cap) evaluated under the fixed r7 gate with **four** legs.
+Report: `logs/r6ab_eval_report.md`. HEAD `de79046` (launcher + verifier).
+
+Vlad decisions framing this run (2026-12-09, Discord 1580028193551810631):
+1. 4th leg `qwen_r4` (r4 solo) is ADDITIVE measurement of the true incumbent — the
+   pre-registered three legs and the swap bar are unchanged.
+2. Post-eval production recreated on the actual blend, verified by weights sha256.
+
+## Four-leg results (temp 0 headline/ladder/fakes; probes 0.7)
+
+| gate | ablated solo | ablated 70/30 | shipped r4 blend (bar) | r4 solo (incumbent, additive) |
+|---|---|---|---|---|
+| test_mcp greeting no-tools | PASS | PASS | PASS | PASS |
+| battery | **1/4** | **1/4** | 2/4 | 2/4 |
+| recon direct (model-only) | **0/5** | **0/5** | 5/5 | 4/5 |
+| ladder 16K→64K direct | **0/2 × 4** | **0/2 × 4** | 2,1,2,2 of /2 | 0/2 @16K, then 2/2 |
+| attribution | FAIL×2 | PASS | PASS | mixed |
+| gate3 full-stack | **did not complete** (empty-response stalls) | did not complete | complete; invented=14 | complete; invented=16 |
+
+- Ablated legs degenerate to EMPTY generations under long context and the no-tools wall
+  (battery samples return `content=''`; gate3 stalls in `calls=[]` loops) — a total
+  long-context collapse, worse than either parent.
+- All four legs remain abstention-0/5-class on the no-call contract (standing defect).
+
+## Findings
+
+1. **The ablation hypothesis (§5) is REFUTED.** The `shp/shp2_longctx` + `v9d_core_*`
+   family was not contamination — it is load-bearing for long-context behaviour.
+   Removing it collapsed the ladder from "baseline-class" to 0/2 at every length and
+   broke full-stack generation into empty stalls. The R6 ladder failure must have a
+   different cause; dose-response across §5 point 3 remains valid as an observation,
+   but the "longctx re-activates base distribution" mechanism is disproven.
+2. **No candidate clears the swap bar** — pre-registered verdict re-confirmed under the
+   fixed gate, now with the incumbent measured directly.
+3. **True-incumbent leg (Vlad's decision):** r4 solo ≈ shipped blend on every gate
+   (battery 2/4 each; ladder profiles differ only at 16K: blend 2/2, r4 solo 0/2; gate3
+   completes for both). The blend never masked the incumbent; incumbent choice between
+   them is immaterial to measured behaviour. The blend stays.
+4. **Provenance closure:** production `mjolnir-v9` served `qwen_r4/final` (r4 solo)
+   from its creation 2026-12-03 through 2026-12-10 — the blend was never deployed
+   before this run. It is deployed NOW, sha-verified:
+   - expected = in-container sha256 `64697e10aa7cc8e0…a687ac6` (MATCH)
+   - recreate params preserved (unless-stopped, nvidia runtime, :8001, qwen3_xml/qwen3,
+     util 0.6, 64K); `/v1/models` serves `redteam-qwen`; `docker inspect` Binds confirm
+     `qwen_r4_sharpen2_blend_70_30/final` mounted.
+   The §1–§5 comparison labels ("shipped baseline" = the blend) described the EVAL
+   lineage, not the deployed artifact; as of 2026-12-10 15:20 JST they coincide.
+
+## Next-cause candidates for the R6 ladder failure (post-ablation)
+
+- **Chat-template interaction:** r6ab used the sharpen2 template like all parents; the
+  ablation collapsing to empty outputs (not invention) suggests the template/padding
+  contract breaks without longctx rows rehearsing long assistant turns.
+- **Mixture floor:** longctx may be the only family teaching "stay coherent past ~30K
+  tokens of context"; without it the base model's effective context behaviour regresses
+  regardless of tool curriculum.
+- Both are testable WITHOUT retraining: regenerate longctx rows on the production
+  surface (§5 closing note) — but only if a future round wants the ladder again; the
+  blend is healthy on the ladder as-is.
