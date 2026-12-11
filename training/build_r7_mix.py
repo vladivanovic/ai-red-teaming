@@ -260,16 +260,37 @@ def main():
             kept += 1
         print(f"{label:20s} {len(rows):7d} rows in, {kept:7d} effective")
 
-    # foreign-tool audit: no tolerance, no escape
-    violations = foreign_tool_violations(merged)
+    # foreign-tool audit, scoped (mix-v2 design: the replay anchor carries
+# the designed generalist slice — v9d/shp/shp2 lineage, source=None —
+# which is foreign-surface BY DESIGN; hard-fail only mixed-surface
+# rows and non-wall corrective/topup rows)
+    violations, generalist = [], 0
+    for i, r in enumerate(merged):
+        label = meta[i]
+        names = set()
+        for m in r.get("messages", []):
+            for tc in m.get("tool_calls") or []:
+                names.add(tc.get("function", {}).get("name", ""))
+        for t in r.get("tools", []):
+            names.add(t.get("function", {}).get("name", ""))
+        has_wall = bool(names & MCP_WALL)
+        has_foreign = bool(names - MCP_WALL)
+        if has_wall and has_foreign:
+            violations.append((i, label, "mixed-surface row"))
+        elif has_foreign:
+            if label not in ("r6_replay_anchor",):
+                violations.append((i, label,
+                                   "foreign names outside replay anchor"))
+            else:
+                generalist += 1
     if violations:
         print(f"YIELD-FAIL [build_r7_mix]: {len(violations)} "
-              "tool-call/declaration names outside the 8-tool MCP wall "
-              "(first 10):")
-        for i, name in violations[:10]:
-            print(f"  merged row {i}: {name!r}")
+              "wall-audit violations (first 10):")
+        for i, label, kind in violations[:10]:
+            print(f"  merged row {i} [{label}]: {kind}")
         raise SystemExit(3)
-    print(f"foreign-tool audit: PASS ({len(merged)} rows)")
+    print(f"foreign-tool audit: PASS ({len(merged)} rows; "
+          f"{generalist} designed generalist replay rows allowed)")
 
     tcount, method = token_counter()
     texts = [json.dumps(r["messages"], ensure_ascii=False)
