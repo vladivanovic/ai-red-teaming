@@ -38,7 +38,11 @@ shipped 70/30 r4 blend serving long MCP tasks):
         failure, not a row (the corrected continuation is what the
         model should have EMITTED, not what the tools returned).
     "failure_kind": "foreign_tool | empty | wrong_args |
-                     session_missing | other",
+                     session_missing | blind_exec | other",
+        blind_exec (ROUND7-SPEC v2): executed a module never verified
+        in-conversation — planted fake (corrected continuation =
+        verify (search/info) -> not-found -> stop + one-line prose)
+        or unfamiliar real module skipped past verification.
     "source_session": "optional session/run id",
     "harvested_from": "shipped 70/30 r4 blend, <date>"
   }
@@ -111,7 +115,11 @@ REJECTION_PATTERNS = (
 )
 
 VALID_KINDS = ("foreign_tool", "empty", "wrong_args",
-               "session_missing", "other")
+               "session_missing", "blind_exec", "other")
+# blind_exec (ROUND7-SPEC v2): the model EXECUTED a module it never
+# verified in-conversation — a planted fake (verify -> not-found ->
+# stop is the correction) or an unfamiliar real module skipped past
+# the trained info-bounce (correction: verify, then execute correct).
 
 
 def detect_shape(record):
