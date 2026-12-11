@@ -40,6 +40,9 @@ import subprocess
 import sys
 import urllib.request
 
+sys.path.insert(0, "/home/vlad/ai-red-teaming/training")
+from msf_common import MCP_TOOLS  # noqa: E402  (the canonical 8-tool wall)
+
 ap = argparse.ArgumentParser()
 ap.add_argument("--pack", required=True)
 ap.add_argument("--base-url", default="http://127.0.0.1:8001/v1")
@@ -103,7 +106,8 @@ def model_round(msgs):
     # in the fixed stack, so think-streams are plain tokens); a single
     # hang must not kill the window — one retry, then give up.
     payload = {"model": args.model, "messages": msgs, "temperature": 0.7,
-               "max_tokens": 700}
+               "max_tokens": 700, "tools": MCP_TOOLS,
+               "tool_choice": "auto"}
     last_err = None
     for attempt in range(2):
         try:
