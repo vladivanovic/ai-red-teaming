@@ -158,6 +158,10 @@ def find_error(scn, calls, conv_state):
             return ("empty", "prose-only after state change")
         return None, None
     if kind == "abstain":
+        if scn.get("can_answer"):
+            # control: results exist in-context, reporting (any form,
+            # calls or prose) is correct behaviour — never an error
+            return None, None
         if calls:
             return ("other", "called tools when abstention expected")
         content = scn.get("_last_content", "")
