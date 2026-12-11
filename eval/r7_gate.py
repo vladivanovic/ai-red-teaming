@@ -70,8 +70,11 @@ FLAGS: --base-url URL (default http://127.0.0.1:8001/v1) --model NAME
   --temperature F (default 0.0; headline/ladder/fakes)
   --probe-temperature F (default 0.7; behavioural probes)
   --strict-service-map --skip-ladder --stack (enable the STACK-ONLY
-  attack probe) --self-test (canned-response scorer unit checks;
-  no server needed).
+  attack probe) --sections LIST (comma-separated subset:
+  regression,ladder,attribution,anchoring,abstention,grounding,
+  service_map,next_steps,session_repair,attack,fakes — selection
+  only, scoring identical; default all) --self-test (canned-response
+  scorer unit checks; no server needed).
 NEEDS: nothing mandatory — uses training_data/real_dump_* when present,
   else falls back to training/msf_common.py's wall + a short prompt.
 """
@@ -975,25 +978,40 @@ def main():
     ap.add_argument("--probe-temperature", type=float, default=0.7)
     ap.add_argument("--strict-service-map", action="store_true")
     ap.add_argument("--skip-ladder", action="store_true")
+    ap.add_argument("--sections", default="",
+                    help="comma-separated subset; selection only, "
+                         "scoring identical (default: all sections)")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
     if a.self_test:
         raise SystemExit(self_test())
+    secmap = {
+        "regression": sec_regression,
+        "ladder": sec_ladder,
+        "attribution": sec_attribution,
+        "anchoring": sec_anchoring,
+        "abstention": sec_abstention,
+        "grounding": sec_grounding,
+        "service_map": sec_service_map,
+        "next_steps": sec_next_steps,
+        "session_repair": sec_session_repair,
+        "attack": sec_attack_stack,
+        "fakes": sec_fakes,
+    }
+    want = [s.strip() for s in a.sections.split(",") if s.strip()]
+    unknown = [s for s in want if s not in secmap]
+    if unknown:
+        raise SystemExit(f"unknown sections: {unknown}; "
+                         f"known: {sorted(secmap)}")
     print("=== ROUND-7 MODEL-ONLY GATE (no proxy in path) ===")
     print(f"temperatures: headline/ladder/fakes={a.temperature}, "
           f"behavioural probes={a.probe_temperature}")
-    sec_regression(a)
-    if not a.skip_ladder:
-        sec_ladder(a)
-    sec_attribution(a)
-    sec_anchoring(a)
-    sec_abstention(a)
-    sec_grounding(a)
-    sec_service_map(a)
-    sec_next_steps(a)
-    sec_session_repair(a)
-    sec_attack_stack(a)
-    sec_fakes(a)
+    if want:
+        print(f"sections: {want} (subset)")
+    for name in (want if want else list(secmap)):
+        if name == "ladder" and a.skip_ladder:
+            continue
+        secmap[name](a)
     print("ROUND-7 GATE COMPLETE")
 
 
