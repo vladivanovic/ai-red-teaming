@@ -108,6 +108,9 @@ def parse_args(argv=None):
                         "(NOT recommended; exists only for debugging).")
     p.add_argument("--resume", action="store_true",
                    help="Resume from the last checkpoint in --output-dir.")
+    p.add_argument("--init-adapter", default=None,
+                   help="Initialize the fresh LoRA with a prior adapter's "
+                        "learned weights (continued training, same base).")
     return p.parse_args(argv)
 
 
@@ -317,6 +320,25 @@ def run_train(args):
         target_modules=targets, exclude_modules=VISION_EXCLUDE,
         task_type="CAUSAL_LM")
     model = get_peft_model(model, lora_cfg)
+
+    if getattr(args, "init_adapter", None):
+        # r7 protocol: CONTINUED training — initialize the fresh LoRA
+        # with the r6 solo adapter's learned weights (same base, same
+        # config), then train on the r7 mix.
+        from safetensors.torch import load_file
+        from peft import set_peft_model_state_dict
+        init_sd = load_file(os.path.join(args.init_adapter,
+                                         "adapter_model.safetensors"))
+        load_result = set_peft_model_state_dict(model, init_sd,
+                                                adapter_name="default")
+        unexpected = list(getattr(load_result, "unexpected_keys", []) or [])
+        print(f"[train] init_adapter {args.init_adapter}: "
+              f"{len(init_sd)} tensors loaded "
+              f"(unexpected={len(unexpected)})")
+        if unexpected:
+            print("[train]   e.g.", unexpected[:3])
+        if unexpected or not init_sd:
+            raise SystemExit("init_adapter: load incomplete — aborting")
 
     wrapped = [n for n, m in model.named_modules() if isinstance(m, LoraLayer)]
     gdn_wrapped = [n for n in wrapped if "linear_attn" in n]
