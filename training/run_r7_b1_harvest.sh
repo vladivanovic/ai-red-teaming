@@ -54,20 +54,31 @@ if [ "$up" != 1 ]; then
 fi
 echo "[runner] :8001 up — harvesting"
 
+RC=0
+for pack_tag in fake anchor abstain; do
+  pack_file="training_data/r7_b1_pack_${pack_tag}.json"
+  {
+    echo "## Harvest: ${pack_tag}"
+    echo '```'
+    $PY eval/r7_b1_harvest.py --pack "$pack_file" 2>&1
+    rc=$?
+    echo '```'
+  } >> "$REPORT" 2>&1
+  if [ $rc -ne 0 ]; then RC=$rc; fi
+done
+
+# merge failure records + convert once
+cat logs/r7_b1_failures_fake.jsonl logs/r7_b1_failures_anchor.jsonl \
+    logs/r7_b1_failures_abstain.jsonl > logs/r7_b1_failures_all.jsonl 2>/dev/null
 {
-  echo "## Harvest"
-  echo '```'
-  $PY eval/r7_b1_harvest.py --pack training_data/r7_b1_pack_fake.json 2>&1
-  echo '```'
-  echo ""
   echo "## Conversion (gen_r7_corrective.py)"
   echo '```'
   $PY training/gen_r7_corrective.py \
-    --in logs/r7_b1_failures_fake.jsonl \
+    --in logs/r7_b1_failures_all.jsonl \
     --out training_data/r7_corrective.jsonl 2>&1
   echo '```'
 } >> "$REPORT" 2>&1
-RC=$?
+[ $? -ne 0 ] && RC=$?
 
 sudo -n docker rm -f mjolnir-r7b1 >/dev/null 2>&1
 
