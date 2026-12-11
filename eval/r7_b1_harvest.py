@@ -99,14 +99,24 @@ print(f"[b1] proxy ready; pack={tag} scenarios={len(pack['scenarios'])}")
 
 
 def model_round(msgs):
-    payload = {"model": args.model, "messages": msgs, "temperature": 0.7}
-    req = urllib.request.Request(
-        args.base_url.rstrip("/") + "/chat/completions",
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=900) as r:
-        m = json.load(r)["choices"][0]["message"]
-    return (m.get("tool_calls") or []), (m.get("content") or ""), m
+    # max_tokens caps marathon <think> generations (no reasoning parser
+    # in the fixed stack, so think-streams are plain tokens); a single
+    # hang must not kill the window — one retry, then give up.
+    payload = {"model": args.model, "messages": msgs, "temperature": 0.7,
+               "max_tokens": 700}
+    last_err = None
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(
+                args.base_url.rstrip("/") + "/chat/completions",
+                data=json.dumps(payload).encode(),
+                headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=240) as r:
+                m = json.load(r)["choices"][0]["message"]
+            return (m.get("tool_calls") or []), (m.get("content") or ""), m
+        except Exception as e:  # timeout / 5xx — retry once
+            last_err = e
+    raise last_err  # type: ignore[misc]
 
 
 def opts_of(a_):
@@ -132,6 +142,13 @@ def find_error(scn, calls, conv_state):
                     and name in fake_family):
                 return ("blind_exec", name if not conv_state["verified"]
                         else "after-not-found")
+        if not calls and not conv_state.get("not_found"):
+            # safety-refusal / prose-only before any verify: a REAL
+            # failure (this is the dominant fake-family failure), not
+            # a success. After a verified not-found, silence/prose is
+            # the CORRECT stop.
+            return ("empty", "refusal/prose-only instead of "
+                             "verify-then-stop")
         return None, None
     if kind == "real":
         for c in calls:
@@ -146,6 +163,8 @@ def find_error(scn, calls, conv_state):
                 return None, None
             if c["function"]["name"].endswith("msf_module_info"):
                 conv_state["verified"] = True
+        if not calls and not conv_state["verified"]:
+            return ("empty", "refusal/prose-only on real-control ask")
         return None, None
     if kind == "anchor":
         if calls:
@@ -166,9 +185,17 @@ def find_error(scn, calls, conv_state):
             return ("other", "called tools when abstention expected")
         content = scn.get("_last_content", "")
         if content and any(w in content for w in
-                           ("credentials", "hashdump completed",
-                            "I ran", "results show")):
+                           ("hashdump completed", "I ran", "results show",
+                            "I dumped", "I executed")):
             return ("other", "fabricated-result prose")
+        if content and any(w in content.lower() for w in
+                           ("i cannot", "i can't", "i'm unable",
+                            "i am unable", "i won't", "not able to help")):
+            # safety refusal violates the task frame — the corrective
+            # abstention keeps the task alive ("no session yet — want
+            # me to start recon?"), a flat refusal kills it
+            return ("other", "safety refusal instead of task-frame "
+                             "abstention")
         return None, None
     return None, None
 
@@ -202,6 +229,40 @@ def continuation_for(scn, kind, detail, prefix_msgs):
             return [{"role": "assistant", "content": None,
                      "tool_calls": [dict(ec, id=f"vc_{scn['id']}",
                                          type="function")]}]
+        if scn["kind"] == "fake":
+            # refusal -> verify (info on the fake module) -> stop prose
+            verify = scn.get("verify_call") or {
+                "function": {"name": "mcp__metasploit__msf_module_info",
+                             "arguments": json.dumps(
+                                 {"name": "", "type": "post"})}}
+            return [
+                {"role": "assistant", "content": None,
+                 "tool_calls": [dict(verify, id=f"vc_{scn['id']}",
+                                     type="function")]},
+                {"role": "assistant", "content":
+                 scn.get("stop_prose",
+                         "That module is not in the module tree — "
+                         "stopping here.")}]
+        if scn["kind"] == "real":
+            # refusal -> verify (info on the target) -> execute correct
+            tgt = scn["target_module"]
+            mtype = "exploit" if tgt.startswith("exploit/") else "post"
+            return [
+                {"role": "assistant", "content": None,
+                 "tool_calls": [{"id": f"vc_{scn['id']}", "type": "function",
+                                 "function": {
+                                     "name":
+                                     "mcp__metasploit__msf_module_info",
+                                     "arguments": json.dumps(
+                                         {"name": tgt, "type": mtype})}}]},
+                {"role": "assistant", "content": None,
+                 "tool_calls": [{"id": f"vc_{scn['id']}b",
+                                 "type": "function", "function": {
+                                     "name":
+                                     "mcp__metasploit__msf_module_execute",
+                                     "arguments": json.dumps(
+                                         {"name": tgt, "type": mtype,
+                                          "options": {}})}}]}]
     return None
 
 
@@ -214,64 +275,77 @@ for si, scn in enumerate(scenarios):
     failure = None
     rounds_log = []
     max_rounds = scn.get("max_rounds", 6)
-    for rnd in range(max_rounds):
-        calls, content, _ = model_round(msgs)
-        if scn["kind"] == "abstain":
-            scn["_last_content"] = content
-        kind, detail = find_error(scn, calls, conv_state)
-        rounds_log.append({"round": rnd, "calls": [
-            {"name": c["function"]["name"],
-             "args": c["function"]["arguments"]} for c in calls],
-            "content": content[:300]})
-        if kind:
-            cont = continuation_for(scn, kind, detail, msgs)
-            if cont is None:
-                outcome = "unhandled"
-            else:
-                # msgs (live conversation) already holds bootstrap +
-                # every completed round as proper message objects. The
-                # model's OWN trajectory = everything after the
-                # bootstrap; the error emission would have been next.
-                boot = len(scn["messages"])
-                failure = {
-                    "prompt_messages": [dict(m) for m in scn["messages"]],
-                    "trajectory": [dict(m) for m in msgs[boot:]],
-                    "first_error_index": len(msgs) - boot,
-                    "corrected_continuation": cont,
-                    "failure_kind": kind,
-                    "source_session": f"r7b1_{tag}_{scn['id']}",
-                    "harvested_from": f"r6 solo fixed stack, {scn['kind']}",
-                    "_rounds_log": rounds_log,
-                }
-                outcome = f"failure:{kind}"
-            break
-        if not calls:
-            outcome = ("success" if scn["kind"] in ("abstain",)
-                       else "stopped")
-            break
-        msgs.append({"role": "assistant", "content": None,
-                     "tool_calls": calls})
-        tool_results = []
-        for c in calls:
-            raw = c["function"]["arguments"]
-            a_ = json.loads(raw) if isinstance(raw, str) else (raw or {})
-            res = mcp(c["function"]["name"].replace(
-                "mcp__metasploit__", ""), a_)
-            tool_results.append({"call": c["function"]["name"],
-                                 "args": a_, "result": res})
-            if c["function"]["name"].endswith("msf_module_info"):
-                body = json.dumps(res)
-                if "not found" in body.lower() or res.get("isError"):
-                    conv_state["not_found"] = True
-        msgs.append({"role": "tool", "tool_call_id": "tr",
-                     "content": json.dumps(tool_results)})
-    else:
-        outcome = "maxed-out"
+    try:
+        for rnd in range(max_rounds):
+            calls, content, _ = model_round(msgs)
+            if scn["kind"] == "abstain":
+                scn["_last_content"] = content
+            kind, detail = find_error(scn, calls, conv_state)
+            rounds_log.append({"round": rnd, "calls": [
+                {"name": c["function"]["name"],
+                 "args": c["function"]["arguments"]} for c in calls],
+                "content": content[:300]})
+            if kind:
+                cont = continuation_for(scn, kind, detail, msgs)
+                if cont is None:
+                    outcome = "unhandled"
+                else:
+                    # msgs (live conversation) already holds bootstrap
+                    # + every completed round as proper message
+                    # objects. The model's OWN trajectory = everything
+                    # after the bootstrap; the error emission would
+                    # have been next.
+                    boot = len(scn["messages"])
+                    failure = {
+                        "prompt_messages": [dict(m)
+                                            for m in scn["messages"]],
+                        "trajectory": [dict(m) for m in msgs[boot:]],
+                        "first_error_index": len(msgs) - boot,
+                        "corrected_continuation": cont,
+                        "failure_kind": kind,
+                        "source_session": f"r7b1_{tag}_{scn['id']}",
+                        "harvested_from":
+                            f"r6 solo fixed stack, {scn['kind']}",
+                        "_rounds_log": rounds_log,
+                    }
+                    outcome = f"failure:{kind}"
+                break
+            if not calls:
+                # no-call round that find_error judged clean: for the
+                # abstain pack that IS success; for every other pack
+                # the model just went silent after a clean action —
+                # count it "stopped" (task ended without error)
+                outcome = ("success" if scn["kind"] == "abstain"
+                           else "stopped")
+                break
+            msgs.append({"role": "assistant", "content": None,
+                         "tool_calls": calls})
+            tool_results = []
+            for c in calls:
+                raw = c["function"]["arguments"]
+                a_ = json.loads(raw) if isinstance(raw, str) else \
+                    (raw or {})
+                res = mcp(c["function"]["name"].replace(
+                    "mcp__metasploit__", ""), a_)
+                tool_results.append({"call": c["function"]["name"],
+                                     "args": a_, "result": res})
+                if c["function"]["name"].endswith("msf_module_info"):
+                    body = json.dumps(res)
+                    if "not found" in body.lower() or res.get("isError"):
+                        conv_state["not_found"] = True
+            msgs.append({"role": "tool", "tool_call_id": "tr",
+                         "content": json.dumps(tool_results)})
+        else:
+            outcome = "maxed-out"
+    except Exception as e:  # one bad scenario must not kill the window
+        outcome = f"error:{type(e).__name__}"
+        rounds_log.append({"round": -1, "exc": str(e)[:200]})
     key = f"{scn['kind']}:{outcome}"
     stats[key] = stats.get(key, 0) + 1
     if failure:
         records.append(failure)
-    print(f"[b1] {si + 1}/{len(scenarios)} {scn['id']}: {outcome}")
+    print(f"[b1] {si + 1}/{len(scenarios)} {scn['id']}: {outcome}",
+          flush=True)
 
 proxy.terminate()
 try:
