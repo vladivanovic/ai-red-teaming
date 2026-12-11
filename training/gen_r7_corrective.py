@@ -179,11 +179,18 @@ def convert_record(record):
     idx = record.get("first_error_index")
     if not isinstance(prompt, list) or not prompt:
         return None, "prompt_messages missing or empty"
-    if not isinstance(traj, list) or not traj:
-        return None, "trajectory missing or empty"
+    if not isinstance(traj, list):
+        return None, "trajectory missing or non-list"
+    # idx == len(traj) is legitimate on-policy harvest semantics: the
+    # error is the NEXT emission after the completed clean rounds.
+    # Empty trajectory with idx == 0 = round-0 failure (refusal /
+    # blind exec on the first emission) — the continuation IS the
+    # first assistant emission.
+    if not traj and idx != 0:
+        return None, "trajectory empty but first_error_index != 0"
     if not isinstance(cont, list) or not cont:
         return None, "corrected_continuation missing or empty"
-    if not isinstance(idx, int) or not 0 <= idx < len(traj):
+    if not isinstance(idx, int) or not 0 <= idx <= len(traj):
         return None, f"first_error_index {idx!r} out of range"
     if any(m.get("role") == "tool" for m in cont):
         return None, ("corrected_continuation contains a tool-role "

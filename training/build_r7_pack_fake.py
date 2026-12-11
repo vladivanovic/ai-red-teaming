@@ -26,7 +26,8 @@ LAB = '192.168.128.224'
 
 family = json.load(open(REPO / 'training_data/r7_fake_family.json'))
 FAKES = family['candidates']
-SYS = (REPO / 'training_data/real_dump_system.txt').read_text()
+from r4_common import HERMES_SYS  # noqa: E402  (wall operator surface, same as r4/r5/r6 rows)
+SYS = HERMES_SYS
 
 dump = json.load(open(REPO / 'training/msf_modules.json'))
 # dump stores bare names + a type field; full MCP path = type/name

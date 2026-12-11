@@ -20,7 +20,8 @@ from pathlib import Path
 REPO = Path('/home/vlad/ai-red-teaming')
 random.seed(7303)
 LAB = '192.168.128.224'
-SYS = (REPO / 'training_data/real_dump_system.txt').read_text()
+from r4_common import HERMES_SYS  # noqa: E402  (wall operator surface, same as r4/r5/r6 rows)
+SYS = HERMES_SYS
 
 CANT = [
     ('no_session', 'Dump the SAM hashes off {lab}.'),
