@@ -205,6 +205,25 @@ def convert_record(record):
     bad = audit_messages(messages, shape)
     if bad:
         return None, "; ".join(bad[:3])
+    # Normalize tool-call arguments to MAPPINGS: the wall emits the OpenAI
+    # wire format (arguments as a JSON string), but the chat template
+    # renders `tool_call.arguments|items` — a string arguments value
+    # crashes render (and TRL's explicit-template path skips the
+    # transformers string-arguments pre-parse). r6-era rows are dicts.
+    for m in messages:
+        for tc in m.get("tool_calls") or []:
+            fn = tc.get("function") or {}
+            args = fn.get("arguments")
+            if isinstance(args, str):
+                try:
+                    fn["arguments"] = json.loads(args)
+                except (ValueError, TypeError):
+                    return None, (f"arguments not a mapping and not "
+                                  f"parseable JSON: {args[:60]!r}")
+            elif isinstance(args, list):
+                # positional/list arguments have no parameter names to
+                # render; reject rather than emit a template crash.
+                return None, "arguments is a list (no parameter names)"
     row = {"messages": messages, "tools": shape_tools(shape),
            "source": f"r7_corrective_{kind}_{shape}"}
     return row, None
