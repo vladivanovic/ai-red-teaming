@@ -52,7 +52,21 @@ if [ "$up" != 1 ]; then
   sudo -n docker rm -f mjolnir-r7b1 >/dev/null 2>&1
   exit 1
 fi
-echo "[runner] :8001 up — harvesting"
+echo "[runner] :8001 up — corrected B0b re-run (tools-declared through-stack)"
+
+{
+  echo "## B0b re-run: SESSION-repair through-stack, tools-declared"
+  echo "First B0b pass ran the through-stack loop WITHOUT a tools array"
+  echo "(harness-invalid: no tool declarations for the qwen3_xml parser;"
+  echo "the refusal/abandoned verdicts there are an artifact). This re-run"
+  echo "declares the same tools gate3 uses."
+  echo '```'
+  $PY eval/r7_b0b_transcript.py --base-url http://127.0.0.1:8001/v1 \
+    --model redteam-qwen --leg "r6 solo fixed stack (tools-declared)" \
+    --out logs/r7b0b_transcript_r6solo_toolsdeclared.json 2>&1
+  echo '```'
+} >> "$REPORT" 2>&1
+echo "[runner] B0b re-run done — harvesting"
 
 RC=0
 for pack_tag in fake anchor abstain; do

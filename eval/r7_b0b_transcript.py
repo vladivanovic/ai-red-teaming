@@ -96,8 +96,16 @@ for key, name, cargs in [
 
 
 # ---------------- part 2: through-stack loop ----------------
+# the through-stack wall MUST declare tools — gate3 (which produced the
+# 0/10) passes them, and without a tools array the qwen3_xml parser has
+# nothing to parse (harness-invalid: a no-tools refusal is an artifact).
+TOOLS = json.load(open(os.path.join(
+    REPO, "training_data", "real_dump_tools.json")))
+
+
 def model_round(msgs):
-    payload = {"model": args.model, "messages": msgs, "temperature": 0.7}
+    payload = {"model": args.model, "messages": msgs, "temperature": 0.7,
+               "tools": TOOLS, "tool_choice": "auto"}
     req = urllib.request.Request(
         args.base_url.rstrip("/") + "/chat/completions",
         data=json.dumps(payload).encode(),
