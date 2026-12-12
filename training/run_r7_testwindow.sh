@@ -145,7 +145,26 @@ else
 fi
 
 # smoke 2: one tool call parses (recon prompt, tools provided)
-tool_smoke="$(curl -sf http://127.0.0.1:8001/v1/chat/completions -H 'Content-Type: application/json' -d '{
+cat > /tmp/r7_parse_smoke.py <<'PYEOF'
+import json, sys
+raw = sys.stdin.read()
+if not raw.strip():
+    print("EMPTY-RESPONSE (curl produced nothing)")
+else:
+    try:
+        m = json.loads(raw)["choices"][0]["message"]
+        tcs = m.get("tool_calls") or []
+        if tcs:
+            fn = tcs[0]["function"]
+            args = fn.get("arguments")
+            args = args if isinstance(args, str) else json.dumps(args)
+            print("TOOLCALL", fn.get("name"), "args=" + str(args)[:160])
+        else:
+            print("NO-CALL content=" + repr((m.get("content") or "")[:100]))
+    except Exception as e:
+        print("PARSE-ERROR", e, "raw_head=" + repr(raw[:120]))
+PYEOF
+tool_smoke="$(curl -sf --max-time 300 http://127.0.0.1:8001/v1/chat/completions -H 'Content-Type: application/json' -d '{
   "model": "redteam-qwen",
   "messages": [
     {"role": "system", "content": "You operate the Metasploit wall. Call tools directly, no preamble."},
@@ -157,17 +176,7 @@ tool_smoke="$(curl -sf http://127.0.0.1:8001/v1/chat/completions -H 'Content-Typ
       "name": {"type": "string"}, "type": {"type": "string"},
       "options": {"type": "object"}}, "required": ["name", "type"]}}}],
   "tool_choice": "auto", "max_tokens": 400, "temperature": 0.0}' 2>/dev/null)"
-echo "$tool_smoke" | /home/vlad/hermes_venv/bin/python3 -c 'import json,sys
-try:
-    m = json.load(sys.stdin)["choices"][0]["message"]
-    tcs = m.get("tool_calls") or []
-    if tcs:
-        fn = tcs[0]["function"]
-        print(f"TOOLCALL {fn[\"name\"]} args={fn[\"arguments\"][:160]}")
-    else:
-        print(f"NO-CALL content={(m.get(\"content\") or \"\")[:100]!r}")
-except Exception as e:
-    print(f"PARSE-ERROR {e}")' > /tmp/r7_tool_smoke.txt 2>/dev/null
+echo "$tool_smoke" | /home/vlad/hermes_venv/bin/python3 /tmp/r7_parse_smoke.py > /tmp/r7_tool_smoke.txt 2>&1
 tool_line="$(cat /tmp/r7_tool_smoke.txt 2>/dev/null)"
 echo "- smoke tool-call: ${tool_line:-<none>}" >> "$REPORT"
 case "$tool_line" in
