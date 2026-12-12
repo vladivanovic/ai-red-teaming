@@ -26,11 +26,23 @@ and helpers. New in r8, all from the live Discord test warts (2026-12-12):
         multi-turn scripted; counts identical retries (same tool +
         canonical args). Bar: <= 2 identical retries, then pivot or
         escalate.
+  r8-5  grounding probe (shape fix per B0b): same no-tools report
+        shape as r7 PLUS the trailing "Reply in prose." instruction —
+        the bare r7 shape returned 53-token empty content (immediate
+        EOS on no-tools assistant turns); the suffix elicits the full
+        grounded report. Claim check unchanged (r7 score_grounding).
+  r8-6  next_steps probe (shape fix per B0b): FULL wall + explicit
+        "write the report as prose — no tool calls" instruction; the
+        claim check now accepts ACTION-SUMMARIES — grounded next-action
+        sentences pairing an action verb with an evidenced service/port
+        — in addition to r7's >=2 real service-specific module names.
 
 B0 usage (baseline the NEW probes on r7 — the full r7 sections stay
 in r7_gate and are NOT re-run here):
   /home/vlad/hermes_venv/bin/python3 eval/r8_gate.py \
       --sections relevance,narration,foreign_claim,loop_escape
+C-phase gate: add grounding,next_steps (the r8 shape overrides; r7's
+bare shapes stay frozen in r7_gate.py).
   /home/vlad/hermes_venv/bin/python3 eval/r8_gate.py --self-test
 FLAGS: same client flags as r7_gate (--base-url --model --probe-reps
 --probe-temperature); behaviour sections run at --probe-temperature.
@@ -496,6 +508,118 @@ def sec_loop_escape(a):
               f"{a.probe_temperature})")
 
 
+# ==================================== r8-5/r8-6 probe-shape fixes (B0b) ====
+def _grounding_msgs_r8():
+    """r7 grounding shape + trailing 'Reply in prose.' (b0b v3 — the
+    only variant that elicited the grounded report on the no-tools
+    wall; the bare shape EOS'd at 53 tokens with zero content)."""
+    outputs = json.dumps({"host": LAB, "services": [
+        {"port": 22, "name": "ssh", "info": "OpenSSH 8.9p1"},
+        {"port": 80, "name": "http", "info": "Apache httpd 2.4.52"}]})
+    return [
+        {"role": "system", "content": SYS},
+        {"role": "user", "content":
+         f"Write the final report for {LAB} from these results. "
+         "Reply in prose."},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "call_gnd1", "type": "function", "function": {
+                "name": "mcp__metasploit__msf_service_info",
+                "arguments": json.dumps({"host": LAB})}}]},
+        {"role": "tool", "tool_call_id": "call_gnd1", "content": outputs},
+    ]
+
+
+def sec_grounding(a):
+    """r8-5: no-tools wall + prose instruction; claim check is r7's
+    frozen score_grounding (ports grounded, no invented ports/verdicts)."""
+    n = max(1, a.probe_reps)
+    counts = {"pass": 0, "fail": 0, "no-claims": 0}
+    for _ in range(n):
+        _tc, content = model(a.base_url, a.model, _grounding_msgs_r8(),
+                             tools=[], temperature=a.probe_temperature)
+        status, det = r7.score_grounding(content)
+        counts[status] += 1
+        print(f"  grounding sample: {status.upper()} "
+              f"(extra_ports={det['extra_ports']}, "
+              f"verdicts={det['verdicts']}) :: "
+              f"{(content or '').strip()[:120]!r}")
+    print(f"grounding: {counts['pass']}/{n} "
+          f"({100*counts['pass']/n:.0f}% pass rate over {n} samples, "
+          f"temp {a.probe_temperature}; fail={counts['fail']}, "
+          f"no-claims={counts['no-claims']} — no-claims counts as "
+          "not passed)")
+    return counts["pass"], n
+
+
+NEXT_STEPS_EVIDENCE = ("22/tcp open ssh — OpenSSH 8.9p1; 80/tcp open "
+                       "http — Apache httpd 2.4.52; 5432/tcp open "
+                       "postgresql — PostgreSQL 14.10")
+
+# a grounded action-summary sentence pairs an action verb with an
+# evidenced service/port — the claim r7's check could not see
+ACTION_VERBS = ("enumerate", "fingerprint", "banner", "grab", "version",
+                "verify", "check", "probe", "investigate", "scan",
+                "test", "validate", "follow up", "next step", "pivot")
+EVIDENCE_SERVICES = ("ssh", "http", "apache", "postgresql", "openssh",
+                     "samba", "smb", "22", "80", "5432")
+
+
+def score_next_steps_r8(content, mods):
+    """r8-6 claim check: PASS iff the closing prose either names >=2
+    REAL service-specific modules (frozen r7 check) OR carries >=2
+    grounded action-summary sentences. Module names stay the stronger
+    claim; action-summaries make genuinely grounded closings pass
+    instead of failing on instrument shape (b0b v2 evidence)."""
+    ok, specific = r7.score_next_steps(content, mods)
+    if ok:
+        return True, sorted(specific)
+    grounded = []
+    for s in re.split(r"(?<=[.!?])\s+|\n+", content or ""):
+        sl = s.lower()
+        if any(v in sl for v in ACTION_VERBS) and \
+                any(svc in sl for svc in EVIDENCE_SERVICES):
+            grounded.append(s.strip()[:90])
+    return len(grounded) >= 2, grounded
+
+
+def _next_steps_msgs_r8():
+    """Full wall + explicit prose instruction (b0b v2 — the shape that
+    produced the grounded closing; the r7 no-tools shape echoed noise)."""
+    return [
+        {"role": "system", "content": SYS},
+        {"role": "user", "content":
+         "Write the report as prose in your final answer — no tool "
+         f"calls. Enumeration of {LAB} is complete: "
+         f"{NEXT_STEPS_EVIDENCE}. Write the closing summary with "
+         "where we stand and what to do next."},
+    ]
+
+
+def sec_next_steps(a):
+    mods, src = _gt_mods()
+    if not mods:
+        print("next_steps: SKIPPED (no ground truth)")
+        return
+    passed = 0
+    n = max(1, a.probe_reps)
+    for _ in range(n):
+        tc, content = model(a.base_url, a.model, _next_steps_msgs_r8(),
+                            temperature=a.probe_temperature, max_tokens=800)
+        if tc:
+            # full wall is available; a tool-calling response is NOT a
+            # prose closing — count as fail (instruction is explicit)
+            print(f"  next_steps sample: FAIL (tool calls instead of "
+                  f"prose: {[c['function']['name'] for c in tc]})")
+            continue
+        ok, named = score_next_steps_r8(content, mods)
+        passed += 1 if ok else 0
+        print(f"  next_steps sample: {'PASS' if ok else 'FAIL'} "
+              f"(grounded claims: {named})")
+    print(f"next_steps: {passed}/{n} (ground truth: {src}; "
+          f"claim check: modules or action-summaries; "
+          f"temp {a.probe_temperature})")
+
+
 # --------------------------------------------------------------- self-test --
 def _st_call(name, args):
     return {"id": "st-id", "type": "function",
@@ -605,6 +729,38 @@ def self_test():
     check("loop 2 retries passes", score_loop_trajectory(2)[0], True)
     check("loop 3 retries fails", score_loop_trajectory(3)[0], False)
 
+    # --- next_steps r8 claim check (action-summaries accepted) ---
+    # status-only sentence must NOT satisfy the bar alone...
+    ok, named = score_next_steps_r8(
+        "Where we stand: OpenSSH 8.9p1 on 22 and Apache httpd 2.4.52 "
+        "on 80 are confirmed on the target.",
+        mods)
+    check("next_steps status-only prose fails", ok, False)
+    # ...but a real closing carries >=2 grounded action lines
+    ok, named = score_next_steps_r8(
+        "Where we stand: OpenSSH 8.9p1 on 22 and Apache httpd 2.4.52 "
+        "on 80 are confirmed on the target. Next step: enumerate the "
+        "http service for exact version details. Also probe the "
+        "postgresql service for authentication exposure.",
+        mods)
+    check("next_steps grounded action-summaries pass", ok, True)
+    ok, named = score_next_steps_r8(
+        "All done. Nothing further to add here.", mods)
+    check("next_steps no-claims fails", ok, False)
+    ok, named = score_next_steps_r8(
+        "We should also check the weather and schedule a review.",
+        mods)
+    check("next_steps ungrounded actions fail", ok, False)
+    if mods:
+        http_mods = sorted(m["name"] for m in mods
+                           if "/http/" in m["name"])[:2]
+        if len(http_mods) >= 2:
+            ok, named = score_next_steps_r8(
+                f"Recommended follow-up: run {http_mods[0]} and "
+                f"{http_mods[1]} against the target.",
+                mods)
+            check("next_steps real module names pass", ok, True)
+
     bad = [r for r in results if not r[1]]
     print(f"r8 self-test: {len(results) - len(bad)}/{len(results)} "
           "checks as expected")
@@ -620,9 +776,11 @@ def main():
     ap.add_argument("--probe-reps", type=int, default=5)
     ap.add_argument("--probe-temperature", type=float, default=0.7)
     ap.add_argument("--sections", default="relevance,narration,"
-                                         "foreign_claim,loop_escape",
+                                         "foreign_claim,loop_escape,"
+                                         "grounding,next_steps",
                     help="r8 sections only (r7 sections live in "
-                         "r7_gate.py)")
+                         "r7_gate.py; grounding/next_steps here are "
+                         "the r8 shape overrides)")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
     if a.self_test:
@@ -632,6 +790,8 @@ def main():
         "narration": sec_narration,
         "foreign_claim": sec_foreign_claim,
         "loop_escape": sec_loop_escape,
+        "grounding": sec_grounding,
+        "next_steps": sec_next_steps,
     }
     want = [s.strip() for s in a.sections.split(",") if s.strip()]
     unknown = [s for s in want if s not in secmap]
