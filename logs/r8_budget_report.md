@@ -82,3 +82,38 @@ epochs** at r8 mix size. (r7 took 5.5 h because its mix was ~5× larger.)
 Mix is built, guarded, and dedup-verified. Training command is ready
 (`bash training/run_r8_train.sh`, 2 epochs, same hyperparams as r7). Awaiting
 Vlad's go before launching.
+
+## Round-8 launch mix (Vlad go, 2026-12-13)
+
+Scenario: severity 263 -> 150 rows, loop-escape x2 oversample (#up2).
+
+Builder changes (training/build_r8_mix.py):
+- SEV_KEEP=150 / LOOP_MULT=2 defaults; severity pool deduped before
+  sampling (r8_severity.jsonl has internal duplicates)
+- family_of: '_loop_hermes' prefix-match so #upN copies classify correctly
+- NEW wall_ok guard: every row's tool_calls must sit inside its OWN
+  declared toolset. Full-mix sweep found 37 B1 anchor rows (present in the
+  first build too) calling outside the 8-tool harvest wall: read_file,
+  web_search, memory, tool_describe, unoffered msf tools, and one mangled
+  double-prefix (mcp__metasploit__mcp__meraki__list_resources). All
+  dropped pre-assembly (12 loop, 14 datasource_clean, 10 trap_clean,
+  1 narration). All-mix wall audit is now 0 failures.
+- dead duplicate r8_anchor branch removed from family_of
+
+Final mix (independently verified on the written file):
+- 4,427 rows = 4,319 unique + 108 #up2 copies; dedup bypassed solely for
+  #upN rows, all 108 have exact-content twins in the base
+- assistant-token shares (405,254 total): replay 64.2% / relevance 12.6% /
+  severity 8.3% / anchors 5.6% / r7 corrective 3.8% / upweights 5.1% /
+  foreign 0.4% / loop 2.61%
+- guards: attack 1.4% <= 8%, corrective 25.1% <= 40%, wall audit 0 fails
+- ETA @2 epochs (r7 anchor, 374 tok/s): ~2.0 h
+
+Deviation vs approved scenario: loop share 2.61% vs 3.06% projected - the
+wall purge removed 12 of 119 loop anchors as foreign-call poison; the x2
+oversample still applies to every surviving loop row. Severity 8.3% lands
+inside the approved 8-10% band.
+
+Launch: training/run_r8_train.sh (MemAvailable >= 35 GiB guard, mjolnir-v9
+stopped first), continued from qwen_r7/final, 2 epochs. Previous mix kept
+at training_data/r8_train_v1_sev263.jsonl.

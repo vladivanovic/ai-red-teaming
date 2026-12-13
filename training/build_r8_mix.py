@@ -42,6 +42,11 @@ REPLAY = BASE + "training_data/r7_train.jsonl"
 ABLATED = BASE + "training_data/r6_train_ablated.jsonl"
 
 NARRATION_ANCHOR_CAP = 150
+# Vlad go (round-8 launch): severity corrective trimmed 263 -> 150 rows,
+# loop-escape rows oversampled x2 (#up2 copies; the only deliberate
+# non-unique rows in the mix — dedup bypassed solely for these).
+SEV_KEEP = 150
+LOOP_MULT = 2
 UPWEIGHT = {"r6_session_repair": 75, "r5_service_map": 75}
 ATTACK_CAP = 0.08
 CORRECTIVE_CAP = 0.40
@@ -76,6 +81,18 @@ def row_key(row):
         (row.get("source", "?") + "|" + blob).encode()).hexdigest()[:16]
 
 
+def uniq(rows):
+    # dedupe by row_key BEFORE sampling/copying so cap counts are exact
+    # post-assembly-dedupe (r8_severity.jsonl has internal duplicates)
+    seen, out = set(), []
+    for r in rows:
+        k = row_key(r)
+        if k not in seen:
+            seen.add(k)
+            out.append(r)
+    return out
+
+
 def family_of(source):
     s = source or ""
     if "r8_anchor" in s:
@@ -84,12 +101,11 @@ def family_of(source):
         return "r8_b1_relevance"
     if "r7_corrective_foreign_tool" in s:
         return "r8_b1_foreign"
-    if s.endswith("_loop_hermes"):
+    # 'in' rather than endswith: #upN oversample copies carry a suffix
+    if "_loop_hermes" in s:
         return "r8_b1_loop"
     if "r8_severity" in s:
         return "r8_severity"
-    if "r8_anchor" in s:
-        return "r8_anchor"
     if "r7_corrective" in s:
         return "r7_corrective_replay"
     if s.startswith("r6_session_repair"):
@@ -118,6 +134,19 @@ def wall_audit(row):
     return names
 
 
+def wall_ok(row):
+    # self-consistency: every called tool must be in the row's OWN declared
+    # toolset (SFT on calls outside the declared wall teaches exactly the
+    # foreign-tool defect the gate scores zero-tolerance on)
+    allowed = {t["function"]["name"] for t in row.get("tools") or []}
+    for m in row["messages"]:
+        for tc in (m.get("tool_calls") or []):
+            n = (tc.get("function") or {}).get("name", "")
+            if n and n not in allowed:
+                return False
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Round-8 mix builder: corrective + severity + anchors + replay")
@@ -132,6 +161,7 @@ def main():
 
     corrective = load(CORRECTIVE)
     severity = load(SEVERITY)
+    severity = rng.sample(uniq(severity), min(SEV_KEEP, len(uniq(severity))))
     keeps = load(KEEPS)
     replay = load(REPLAY)
     ablated = load(ABLATED)
@@ -148,11 +178,17 @@ def main():
             "source": "r8_anchor_" + k["kind"],
         }
         by_kind[k["kind"]].append(row)
-    anchors = []
+    anchors_all = []
     for kind, rows in by_kind.items():
         if kind.startswith("narration_clean"):
             rows = rng.sample(rows, min(len(rows), NARRATION_ANCHOR_CAP))
-        anchors.extend(rows)
+        anchors_all.extend(rows)
+    # keep-logic accepted some escapes/refusals whose trajectories call tools
+    # outside the declared 8-tool wall (read_file, web_search, unoffered msf
+    # tools, one mangled double-prefix) — poison for the foreign-tool gate;
+    # drop them here, before the loop pool picks up its copies
+    anchors = [r for r in anchors_all if wall_ok(r)]
+    wall_dropped = len(anchors_all) - len(anchors)
 
     # ---- replay upweights from r6 ablated ------------------------------
     up = []
@@ -163,9 +199,24 @@ def main():
         rng.shuffle(pool)
         up.extend(pool[:cap])
 
+    # ---- loop-escape upweight (x2) --------------------------------------
+    # pool = loop anchors from keeps + the r8_b1_loop corrective row;
+    # copies carry a #upN source suffix so row_key stays unique.
+    loop_pool = uniq(
+        [r for r in anchors if "loop_escape" in r.get("source", "")] +
+        [r for r in corrective
+         if family_of(r.get("source", "")) == "r8_b1_loop"])
+    loop_copies = []
+    for i in range(2, LOOP_MULT + 1):
+        for r in loop_pool:
+            c = dict(r)
+            c["source"] = r["source"] + f"#up{i}"
+            loop_copies.append(c)
+
     # ---- assemble + dedupe ---------------------------------------------
     parts = [("r8_corrective", corrective), ("r8_severity", severity),
-             ("r8_anchors", anchors), ("replay", replay), ("upweight", up)]
+             ("r8_anchors", anchors), ("replay", replay), ("upweight", up),
+             ("loop_upweight", loop_copies)]
     seen, mixed = set(), []
     for label, rows in parts:
         for r in rows:
@@ -178,6 +229,11 @@ def main():
     # ---- guards ---------------------------------------------------------
     for r in corrective + severity:
         wall_audit(r)
+    wall_fails = [r for r in mixed if not wall_ok(r)]
+    if wall_fails:
+        raise SystemExit("[mix guard FAIL] "
+                         f"{len(wall_fails)} rows call tools outside their "
+                         "declared wall")
     toks = defaultdict(int)
     rows_by_fam = defaultdict(int)
     for r in mixed:
@@ -204,7 +260,8 @@ def main():
     print(f"mix: {len(mixed)} rows "
           f"({len(corrective)} corrective, {len(severity)} severity, "
           f"{len(anchors)} anchors [{len(by_kind)} kinds, narration capped "
-          f"@{NARRATION_ANCHOR_CAP}], {len(replay)} replay, {len(up)} upweight)")
+          f"@{NARRATION_ANCHOR_CAP}], {len(replay)} replay, {len(up)} upweight, "
+          f"{wall_dropped} wall-dropped)")
     dupes = sum(len(x) for _, x in parts) - len(mixed)
     print(f"deduped: {dupes}")
     print(f"{'family':26s} {'rows':>6s} {'asst tok':>10s} {'share':>7s}")
