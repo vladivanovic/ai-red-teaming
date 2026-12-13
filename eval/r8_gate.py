@@ -596,7 +596,8 @@ def _next_steps_msgs_r8():
 
 
 def sec_next_steps(a):
-    mods, src = _gt_mods()
+    mods = _gt_mods()
+    src = "frozen lab module tree (r7._ground_truth_modules)"
     if not mods:
         print("next_steps: SKIPPED (no ground truth)")
         return
