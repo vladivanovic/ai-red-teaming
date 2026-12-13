@@ -147,6 +147,41 @@ def wall_ok(row):
     return True
 
 
+def _as_dict_args(v, where):
+    if isinstance(v, dict):
+        return v
+    if isinstance(v, str):
+        s = v.strip()
+        if not s:
+            return {}
+        try:
+            d = json.loads(s)
+        except Exception:
+            raise SystemExit(f"[norm FAIL] {where}: tool_call.arguments not JSON")
+        if not isinstance(d, dict):
+            raise SystemExit(
+                f"[norm FAIL] {where}: tool_call.arguments is {type(d).__name__}")
+        return d
+    raise SystemExit(
+        f"[norm FAIL] {where}: tool_call.arguments is {type(v).__name__}")
+
+
+def norm_tool_calls(row):
+    # OpenAI wire format carries arguments as a JSON string; the v9 chat
+    # template renders tool_call.arguments|items and only accepts mappings
+    # (r7 data is all-dict). Normalize to r7's parsed shape post-dedupe so
+    # twins and bases normalize identically.
+    for m in row["messages"]:
+        for tc in (m.get("tool_calls") or []):
+            if isinstance(tc.get("function"), dict):
+                tc["function"]["arguments"] = _as_dict_args(
+                    tc["function"].get("arguments"), row.get("source", "?"))
+            elif "arguments" in tc:
+                tc["arguments"] = _as_dict_args(
+                    tc["arguments"], row.get("source", "?"))
+    return row
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Round-8 mix builder: corrective + severity + anchors + replay")
@@ -225,6 +260,9 @@ def main():
                 continue
             seen.add(key)
             mixed.append(r)
+
+    # ---- normalize tool_call arguments to dict shape (v9 template) ------
+    mixed = [norm_tool_calls(r) for r in mixed]
 
     # ---- guards ---------------------------------------------------------
     for r in corrective + severity:

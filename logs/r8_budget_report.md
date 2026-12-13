@@ -117,3 +117,11 @@ inside the approved 8-10% band.
 Launch: training/run_r8_train.sh (MemAvailable >= 35 GiB guard, mjolnir-v9
 stopped first), continued from qwen_r7/final, 2 epochs. Previous mix kept
 at training_data/r8_train_v1_sev263.jsonl.
+
+Launch note (2026-12-13): first launch of r8train.service died in data prep -
+2,029 tool_calls carried OpenAI wire-format string arguments (severity +
+trap/clean/control anchor families; r7 data is all-dict) and the v9 chat
+template renders tool_call.arguments|items, which only accepts mappings.
+Builder now normalizes arguments to parsed dicts post-dedupe (r7 shape);
+mix composition unchanged (4,427 rows, same shares). Probe-render through
+the v9 template: 25/25 offending-pool rows OK. Relaunched.
