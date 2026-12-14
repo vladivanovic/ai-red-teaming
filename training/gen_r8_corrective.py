@@ -221,8 +221,12 @@ def convert_record_r8(record):
             elif isinstance(args, list):
                 return None, "arguments is a list (no parameter names)"
     from r4_common import shape_tools
+    # optional source prefix override (iter-3 contrast/foreign packs tag
+    # their rows so the mix builder can weight families separately);
+    # default keeps the r8 tag unchanged.
+    tag = record.get("source_tag", "r8_corrective")
     return ({"messages": messages, "tools": shape_tools(shape),
-             "source": f"r8_corrective_{kind}_{shape}"}, None)
+             "source": f"{tag}_{kind}_{shape}"}, None)
 
 
 def main():
