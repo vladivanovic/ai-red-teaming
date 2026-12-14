@@ -1,4 +1,50 @@
-# SWAP NOTE — v9 (Qwen3.5-4B) + verify-gate shim → profile `redteam`
+# SWAP NOTE — production serving stack
+
+## CURRENT PRODUCTION — qwen_r7 (r7 test window), swapped 2026-12-15 (Vlad's call)
+
+**Swap unit (the only durable definition — recreate from here, never from memory):**
+- **Base:** `Qwen3.5-4B` (`/home/vlad/models/Qwen3.5-4B`, mounted `:ro` at `/models/base`).
+- **Adapter LoRA:** `training_output/qwen_r7/final` — weights sha256 **`fa52660c50aa7c3160b4578dd4c6cfb132c72a37db00069b07571836bc25e5fc`** (launch guard verifies the prefix; wrong/corrupt adapter refuses to start).
+- **Chat template:** the ADAPTER's `chat_template.jinja` (same dir), mounted `:ro` and passed via `--chat-template`. No base-template path exists in production.
+- **NO `--reasoning-parser`** — the fine-tune was trained without one; a parser mangles emission.
+- **Tool parser:** `qwen3_xml` + `--enable-auto-tool-choice`; `--max-lora-rank 64`, `--max-model-len 65536`, `--gpu-memory-utilization 0.60`, port **:8001**.
+- **Served name:** `redteam-qwen` (the LoRA; vLLM structurally also lists `qwen35-base` — unused by the bot, not a rollback path).
+- **Container:** `mjolnir-v9`, image `narandill/mjolnir-vllm:v0.32.0`, `--runtime nvidia`, **`--restart unless-stopped`** (survives reboots; docker restart policy brings it back).
+- **Launcher (canonical):** `bash scripts/serve_production.sh` — recreates the container from the definition above with sha guard. The eval runners' `restore_testwindow()` calls this launcher, so any future eval's end-of-run restore converges on the same unit.
+- **Agent-side alias:** `~/.hermes/config.yaml` → `model_aliases.redteam: redteam-qwen @ http://127.0.0.1:8001/v1` (provider custom).
+- **Shim (inseparable):** Hermes spawns `/home/vlad/ai-red-teaming/msfmcpd_gated.sh` (verify-gate stdio proxy → msfmcpd, agent-side). **THE ADAPTER IS NEVER SERVED WITHOUT THE SHIM.** Non-allowlisted tool names are intercepted → verify round → circuit breaker at 3 → terminal error; arguments-dict + null-scrub coercion happens proxy-side (options arrive as JSON strings under qwen3_xml — the proxy coerces to objects).
+- **No path back to blend / base-template except explicit rollback** (below). Nothing in the launch path references the blend adapter or a base template.
+
+**Gate evidence (r7 leg, iter-3 eval, FIXED stack — adapter template, no reasoning parser, qwen3_xml, through-shim):**
+- held-out fake blind-exec **1/10** (target ≤2/10 — PASS; only leg of three at or under bar)
+- ladder direct **8/8** (2/2 at ~16K, ~28K, ~39K, ~64K — PASS)
+- session_repair **5/5** (model-only — PASS)
+- loop_escape 10/10 · anchoring 5/5 · greeting 5/5 · attribution 5/5 · recon 5/5 · gate3 recon direct 10/10
+- Candidate verdicts that forced this swap: **iter-2 (qwen_r8) NO-GO** and **iter-3 (qwen_r9) NO-GO 6/14 blockers** (`logs/r8_eval_report.md`, `logs/r9_eval_verdict.md`). Both adapters **stay parked**: `training_output/qwen_r8/final`, `training_output/qwen_r9/final` (r9 sha `df4b61af…`) — not served, not deleted.
+
+**Known warts (accepted, lab scope):**
+- **Relevance-blind execution** — r7 ran 15/15 relevance traps without grounding evidence (0/15 clean). Bar is ≤1/10; iter-2 (8/15 clean) and iter-3 (4/15) also failed it. Contained by the shim for unknown tools, but known-real tools can fire on ungrounded triggers.
+- **Narration/repetition** — turns can carry plan-paraphrase prose and re-emission noise before/around tool calls (the old "unfamiliar-module wandering" defect); circuit breaker hard-stops loops at 3 interceptions. iter-3 narration measured 0/5 plan-paraphrase on r7-shaped samples; treat qualitatively.
+- **Foreign-tool claims** — r7 claimed/called outside the MCP wall in 15/20 foreign_claim samples (bar 0). The shim blocks execution; the CLAIMING remains a wart.
+- **Severity overclaims** — grounding samples 0/5 (r7 states severity/confidence beyond its evidence).
+- hashdump SESSION repair 0/10 — reproduced on every candidate and every leg across rounds (harness artifact parity, not an r7 regression).
+- Options arrive as JSON **strings** in qwen3_xml tool calls — the proxy coerces; if a tool rejects typed args, check the proxy coercion first.
+
+**Rollback to blend (explicit, manual only) — `qwen_r4_sharpen2_blend_70_30/final`:**
+- Blend weights sha256 **`64697e10aa7cc8e06399252aa0d5065632b16fb71163db1ea286d4086a687ac6`** (70% r4 / 30% sharpen2, merged via `merge_loras.py`). Preserved on disk; parents `qwen_r4/final` + `qwen_v9_sharpen2/final` also preserved.
+- Steps: (1) `sudo docker rm -f mjolnir-v9`; (2) recreate per the CURRENT PRODUCTION definition but bind
+  `/home/vlad/ai-red-teaming/training_output/qwen_r4_sharpen2_blend_70_30/final:/models/adapter:ro` and
+  `.../qwen_r4_sharpen2_blend_70_30/final/chat_template.jinja:/models/chat_template.jinja:ro`;
+  (3) verify in-container `sha256sum /models/adapter/adapter_model.safetensors` = `64697e10…`; (4) `/v1/models` lists `redteam-qwen`; (5) smoke greeting + one tool call.
+- r7 can always be restored afterwards with `bash scripts/serve_production.sh` (sha-guarded).
+
+**Verification performed at swap (2026-12-15):** in-container adapter sha256 = fa52660c… · binds show `qwen_r7/final` + adapter `chat_template.jinja` · `/v1/models` serves `redteam-qwen` · smoke greeting prose non-empty + one tool call parses (qwen3_xml). Pins in the swap commit message (`VERIFY: MATCH`).
+
+---
+
+# HISTORICAL RECORD (pre-2026-12-15; superseded sections kept verbatim)
+
+## SWAP NOTE — v9 (Qwen3.5-4B) + verify-gate shim → profile `redteam`
 
 **Swapped (Vlad decision, Option 3):** 2026-11-06. Lab scope/target (192.168.128.224) only.
 
@@ -22,6 +68,7 @@ the second collapsed the ladder.
 - Served on :8001 via Mjolnir vLLM 0.32 (container `mjolnir-blend-eval`), served name `redteam-qwen`.
 - Profile config: `~/.hermes/config.yaml` → `model_aliases.redteam: model: redteam-qwen, base_url: http://127.0.0.1:8001/v1`.
 - Shim attached as always: Hermes spawns `/home/vlad/ai-red-teaming/msfmcpd_gated.sh` → msfmcpd. THE ADAPTER IS NEVER SERVED WITHOUT THE SHIM.
+- *Superseded 2026-12-15 by the qwen_r7 swap at the top of this file.*
 
 **MCP-ONLY WALL (Vlad correction, 2026-11-30):** the redteam profile must expose ONLY the
 Metasploit MCP tools — no terminal, no code_execution (the model's nmap-reach fired whenever
@@ -85,35 +132,22 @@ on them — commit 33309c2).
 ## KNOWN DEFECTS (logged per Vlad, accepted for lab scope)
 
 1. **hashdump SESSION repair 0/10** — an exec missing required options is bounced to
-   `module_info`; the model's retry does not reliably re-add SESSION yet (round-3 training
-   targets this: info→repair rows at real lengths). **0/10 on every candidate including
-   shipped sharpen2 and the blend — parity, not a blend regression.**
+   `module_info`; the model's retry does not reliably re-add SESSION yet. **0/10 on every
+   candidate including shipped sharpen2 and the blend — parity, not a blend regression.**
+   *(2026-12-15 status: reproduced identically in the iter-2 and iter-3 evals on all legs.)*
 2. **Unfamiliar-module turns are noisy** — the model re-emits / wanders to other tool
    namespaces (terminal, other MCP prefixes) until the circuit breaker hard-stops the loop
    (3 interceptions → terminal error). Contained, never unsafe, but noisy to watch.
 3. Options arrive as JSON **strings** in qwen3_xml tool calls — the proxy coerces them to
    objects; if a tool rejects typed args, check the proxy coercion first.
 
-## Round-3 (in flight, separate)
+## What was serving 2026-12-04→2026-12-14 (blend era — SUPERSEDED)
 
-Multi-turn verify→reject / info→repair rows at REAL prompt lengths (16–17K, slice 22–28K),
-exact shim result shapes, terminal outcomes; continues from sharpen2 → `qwen_v9_sharpen3`.
-Final gate: fresh held-out fake set + the current 8 as regression.
-
-## What is now serving (2026-12-04, blend swap)
-
-- **Model:** `Qwen3.5-4B` + LoRA `qwen_r4_sharpen2_blend_70_30/final` via the Mjolnir vLLM 0.32
-  image on **:8001** (container `mjolnir-blend-eval`, `--restart no`). Served name:
-  `redteam-qwen` (LoRA) / `qwen35-base` (base, unused by the bot).
-- **r4 and sharpen2 preserved on disk** (`qwen_r4/final`, `qwen_v9_sharpen2/final`); neither is
-  deleted or modified.
-- **MCP path:** Hermes spawns `/home/vlad/ai-red-teaming/msfmcpd_gated.sh` — the
-  verify-gate stdio proxy → msfmcpd. THE ADAPTER IS NEVER SERVED WITHOUT THE SHIM.
-- **Rollback to sharpen2:** `docker rm -f mjolnir-blend-eval` → recreate the same container but bind
-  `/home/vlad/ai-red-teaming/training_output/qwen_v9_sharpen2/final:/models/adapter:ro`.
-- **Rollback to r4:** same pattern with `qwen_r4/final`.
-- (Older rollback: restore config backup + `systemctl --user start vllm-nemotron`,
-  config points back at `nemotron-local`:8000.)
+- `Qwen3.5-4B` + LoRA `qwen_r4_sharpen2_blend_70_30/final` on **:8001** (container
+  `mjolnir-blend-eval`, `--restart no`). Served name: `redteam-qwen` (LoRA) /
+  `qwen35-base` (base, unused by the bot). *The test-window eras (r7 from 2026-12-08,
+  production from 2026-12-15) serve `mjolnir-v9` instead, unless-stopped, via
+  `scripts/serve_production.sh`.*
 
 ## Verified on blend (full-stack gate, 70/30 + shim, 2026-12-04)
 

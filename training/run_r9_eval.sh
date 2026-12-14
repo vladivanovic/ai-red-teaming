@@ -116,21 +116,8 @@ stop_candidate() {
 # ---- restore: r7 test window on :8001, adapter template, sha-verified fa52660c ----
 restore_testwindow() {
   local want_sha="$RESTORE_EXPECT_SHA"
-  echo "[runner] restoring r7 test window ($RESTORE_DIR, adapter template, no reasoning parser)"
-  sudo -n docker rm -f mjolnir-v9 >/dev/null 2>&1
-  sudo -n docker run -d --name mjolnir-v9 --runtime nvidia \
-    --restart unless-stopped \
-    -p 8001:8001 \
-    -v /home/vlad/models/Qwen3.5-4B:/models/base:ro \
-    -v "/home/vlad/ai-red-teaming/$RESTORE_DIR:/models/adapter:ro" \
-    -v "/home/vlad/ai-red-teaming/$RESTORE_DIR/chat_template.jinja:/models/chat_template.jinja:ro" \
-    narandill/mjolnir-vllm:v0.32.0 \
-    /models/base --served-model-name qwen35-base --enable-lora \
-    --lora-modules redteam-qwen=/models/adapter --max-lora-rank 64 \
-    --max-model-len 65536 --enable-auto-tool-choice \
-    --tool-call-parser qwen3_xml \
-    --chat-template /models/chat_template.jinja \
-    --gpu-memory-utilization 0.60 --port 8001 >/dev/null
+  echo "[runner] restoring r7 test window via canonical production launcher (sha-verified fa52660c)"
+  bash /home/vlad/ai-red-teaming/scripts/serve_production.sh
 
   local verify_fail=0
   {
