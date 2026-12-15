@@ -92,3 +92,24 @@ assembled mix. Vlad's go prices against the refreshed report. The
 must be re-tagged or dropped at B1 — untraceable rows do not enter a
 fresh-base mix silently.
 Caps status at generation: **ALL OK**.
+
+## B1 refresh actuals (Vlad go 2026-12-16, builder training/build_r8i_mix.py)
+
+No harvest landed between staging and go — the staged "fresh" targets map
+onto the iter-3 on-policy rows already inside r9_train.jsonl. Built from
+actuals; **material deltas vs staged are reported at launch**:
+
+- **5,388 rows / 384,347 asst toks** (staged: 7,585 / ~900K) — the staged
+  fresh block double-booked rows that already exist in the audited assembly;
+  the only true gap is **fresh_security_traces 0/650** (no trace family in
+  any pack).
+- Foreign pack defect wider than staged: +7 rows (5 in r8_anchor_foreign_clean,
+  2 in i3_anchor_foreign2_clean) dropped by content scan for "standard
+  utilities/tools" fallback claims; i3_foreign_foreign_tool_hermes 56 dropped
+  (spec); final foreign pack 146 clean rows (38+85+23) vs 120 target OK.
+- Severity cap-driven: kept 49/150 (3.0% exactly; staged 90 assumed the
+  traces mass in the denominator).
+- Caps: attack 0.0% / corrective 16.2% / relevance 8.7% / severity 3.0% — all OK.
+- Contrast arms from harvest: A 586 / B 325 / C 200 rows (all >=200/arm).
+- **2ep = 1,347 steps ≈ 10.1 h @ 27 s/it.** Launch: training/run_r8i_train.sh,
+  output training_output/qwen_r8i, fresh LoRA from base, no init-adapter.
