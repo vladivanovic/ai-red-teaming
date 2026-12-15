@@ -36,19 +36,38 @@ stop_v9() { sudo -n docker stop mjolnir-v9 >/dev/null 2>&1; sleep 2; }
 serve_candidate() {
   local name="$1"
   echo "[runner] serving $name on :8001 (adapter template, no reasoning parser)"
-  sudo -n docker run --rm -d --name mjolnir-merge-eval --runtime nvidia \
-    -p 8001:8001 \
-    -v /home/vlad/models/Qwen3.5-4B:/models/base:ro \
-    -v "/home/vlad/ai-red-teaming/training_output/$name/final:/models/adapter:ro" \
-    -v "/home/vlad/ai-red-teaming/training_output/$name/final/chat_template.jinja:/models/chat_template.jinja:ro" \
-    --restart no \
-    narandill/mjolnir-vllm:v0.32.0 \
-    /models/base --served-model-name qwen35-base --enable-lora \
-    --lora-modules redteam-qwen=/models/adapter --max-lora-rank 64 \
-    --max-model-len 65536 --enable-auto-tool-choice \
-    --tool-call-parser qwen3_xml \
-    --chat-template /models/chat_template.jinja \
-    --gpu-memory-utilization 0.60 --port 8001 >/dev/null
+  if [ "$name" = "qwen_r7" ]; then
+    # incumbent: production shape — base + LoRA
+    sudo -n docker run --rm -d --name mjolnir-merge-eval --runtime nvidia \
+      -p 8001:8001 \
+      -v /home/vlad/models/Qwen3.5-4B:/models/base:ro \
+      -v "/home/vlad/ai-red-teaming/training_output/$name/final:/models/adapter:ro" \
+      -v "/home/vlad/ai-red-teaming/training_output/$name/final/chat_template.jinja:/models/chat_template.jinja:ro" \
+      --restart no \
+      narandill/mjolnir-vllm:v0.32.0 \
+      /models/base --served-model-name qwen35-base --enable-lora \
+      --lora-modules redteam-qwen=/models/adapter --max-lora-rank 64 \
+      --max-model-len 65536 --enable-auto-tool-choice \
+      --tool-call-parser qwen3_xml \
+      --chat-template /models/chat_template.jinja \
+      --gpu-memory-utilization 0.60 --port 8001 >/dev/null
+  else
+    # DARE-TIES merge leg: FULL-MODEL FOLD (canonical output — DARE's element-wise
+    # drop destroys low-rank structure, rank-64 LoRA truncation loses ~88%; see
+    # training/merge_dare_ties_full.py header). Behavior flags identical to the
+    # fixed stack: adapter(r7) chat template, no reasoning parser, qwen3_xml.
+    sudo -n docker run --rm -d --name mjolnir-merge-eval --runtime nvidia \
+      -p 8001:8001 \
+      -v "/home/vlad/ai-red-teaming/training_output/$name/final:/models/model:ro" \
+      -v "/home/vlad/ai-red-teaming/training_output/$name/final/chat_template.jinja:/models/chat_template.jinja:ro" \
+      --restart no \
+      narandill/mjolnir-vllm:v0.32.0 \
+      /models/model --served-model-name redteam-qwen \
+      --max-model-len 65536 --enable-auto-tool-choice \
+      --tool-call-parser qwen3_xml \
+      --chat-template /models/chat_template.jinja \
+      --gpu-memory-utilization 0.60 --port 8001 >/dev/null
+  fi
 }
 
 wait_up() {
