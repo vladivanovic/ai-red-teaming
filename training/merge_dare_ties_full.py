@@ -105,18 +105,10 @@ def main():
     seeds = [int(x) for x in args.seeds.split(",")]
     cands = [c.strip() for c in args.cands.split(",")]
 
-    # park the broken rank-64 LoRA dirs from merge_dare_ties.py (kept, not deleted)
-    SUPERSEDED.mkdir(exist_ok=True)
-    for name in ["qwen_r7r8_dareties_l03", "qwen_r7r8_dareties_l05",
-                 "qwen_r7r9_dareties_l03", "qwen_r7r9_dareties_l05"]:
-        src = OUT_ROOT / name
-        dst = SUPERSEDED / name
-        if src.exists() and not dst.exists():
-            shutil.move(str(src), str(dst))
-        elif src.exists():
-            # already parked on a previous (crashed) run — src is an empty husk
-            shutil.rmtree(src)
-
+    # NOTE: the old broken rank-64 LoRA dirs were parked once into
+    # training_output/_superseded_broken_lora/ (kept, never deleted). The park
+    # block that did it is REMOVED: canonical full-fold names now collide with
+    # those names, and re-parking would rmtree good folds. Never re-add it.
     r7_t, r7_cfg = load_pair(R7)
     r7_mods = pairs_of(set(r7_t.keys()))
     base_index = json.loads((BASE / "model.safetensors.index.json").read_text())
