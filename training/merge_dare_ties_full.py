@@ -129,7 +129,9 @@ def main():
             tag = str(lam).replace(".", "")
             for seed in seeds:
                 name = f"qwen_r7{cand}_dareties_l{tag}" + ("" if seed == 1337 else f"_s{seed}")
-                out_dir = OUT_ROOT / name
+                # repo convention: serveable payload lives in <name>/final/
+                # (qwen_r7/final, qwen_r8/final, ... and both eval runners mount it)
+                out_dir = OUT_ROOT / name / "final"
                 if (out_dir / "model.safetensors.index.json").exists() and not args.force:
                     print(f"skip existing {name}")
                     continue

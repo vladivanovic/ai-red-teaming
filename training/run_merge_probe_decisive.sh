@@ -146,6 +146,11 @@ stop_serving
 
 while IFS='|' read -r leg tag; do
   [ -z "$leg" ] && continue
+  # resume: skip legs whose decisive raw outputs already exist (rerun safety)
+  if [ -f "$RAW/${leg}_r7gate.txt" ] && [ -f "$RAW/${leg}_r8gate.txt" ]; then
+    echo "[runner] resume: $leg already measured, skipped"
+    continue
+  fi
   if [ "$leg" != "qwen_r7" ] && [ ! -f "training_output/$leg/final/model.safetensors.index.json" ]; then
     echo "### $leg: FOLD MISSING — leg skipped" >> "$REPORT"
     echo "[runner] WARNING: fold $leg missing, skipped"
