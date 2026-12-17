@@ -23,6 +23,7 @@ sudo -n docker run -d --name mjolnir-9b-smoke --runtime nvidia \
   --gpu-memory-utilization 0.60 --max-model-len 65536 \
   --tool-call-parser qwen3_xml \
   --chat-template /models/chat_template.jinja \
+  --port 8001 \
   > "$SMOKE/serve_smoke.log" 2>&1
 UP=0
 for i in $(seq 1 150); do
@@ -56,13 +57,4 @@ else
   tail -5 "$SMOKE/serve_smoke.log"
 fi
 sudo -n docker rm -f mjolnir-9b-smoke >/dev/null 2>&1 || true
-note "restoring production r7 (sha-verified)"
-if bash scripts/serve_production.sh >> "$SMOKE/restore.log" 2>&1; then
-  for i in $(seq 1 100); do
-    sleep 10
-    curl -s --max-time 4 http://127.0.0.1:8001/v1/models 2>/dev/null | grep -q redteam-qwen && { note "production r7 RESTORED"; break; }
-  done
-else
-  note "FATAL: serve_production.sh rc!=0"
-fi
-note "serve-smoke done"
+note "serve-smoke done (production r7 NOT restored — Vlad took r7 out of the loop)"
