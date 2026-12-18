@@ -192,8 +192,9 @@ def conversation_verified(messages, verified):
 # ==================================================================
 
 ROUTING_DUMP_SHA = "c49759feaa525c17bf7b747f982f0d73dfc2f35fa212995012f04a87f13511df"
-DEFAULT_DUMP_PATH = "/home/vlad/ai-red-teaming/training/msf_modules.json"
-DEFAULT_SCOPE_PATH = "/home/vlad/ai-red-teaming/config/lab_cidrs.json"
+_REPO_DIR = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_DUMP_PATH = os.path.join(_REPO_DIR, "training", "msf_modules.json")
+DEFAULT_SCOPE_PATH = os.path.join(_REPO_DIR, "config", "lab_cidrs.json")
 
 # The dump's `required_options` lists EVERY datastore option a module defines
 # (THREADS, ShowProgress, DCERPC::max_frag_size, ...), not the subset that is
@@ -299,9 +300,9 @@ class RoutingMap:
                     if c:
                         svcs.add(c)
             self._services[name] = frozenset(svcs)
-            req = [o for o in (m.get("required_options") or [])
-                   if str(o).upper() in HARD_REQUIRED]
-            self._required[name] = sorted(set(req))
+            req = {str(o).upper() for o in (m.get("required_options") or [])
+                   if str(o).upper() in HARD_REQUIRED}
+            self._required[name] = sorted(req)
         for svc in sorted({s for v in self._services.values() for s in v}):
             self._by_service[svc] = r5_common.by_service(self.modules, svc)
 
@@ -365,6 +366,10 @@ def load_routing_map(path=None, expect_sha=None):
         raise RoutingError(f"routing dump is not parseable: {path}: {e}")
     if not mods:
         raise RoutingError(f"routing dump contains no modules: {path}")
+    if source == "seed":
+        raise RoutingError(
+            f"routing dump {path} yielded no modules and r5_common fell back "
+            f"to SEED_MODULES; refusing to route on seed data")
     return RoutingMap(path, sha, mods, source)
 
 
@@ -407,7 +412,8 @@ def scope_violation(value, nets):
     """Check a RHOSTS/LHOST value against the lab scope.
     Returns None when in scope, else a reason string.
     - IP / CIDR / IP range: must be inside a lab CIDR.
-    - file: targets: allowed (contents are not scope-checkable) but reported.
+    - file: targets: fail-closed -> violation (contents are not
+      scope-checkable, so they cannot be verified inside the lab).
     - anything else (hostname, junk): fail-closed -> violation."""
     if value is None:
         return None
@@ -418,7 +424,9 @@ def scope_violation(value, nets):
             continue
         low = tok.lower()
         if low.startswith("file:"):
-            continue
+            return (f"scope violation: file: target {tok!r} cannot be "
+                    f"scope-verified (lab scope only: "
+                    f"{', '.join(str(n) for n in nets)})")
         if "-" in tok and re.match(r"^\d+\.\d+\.\d+\.\d+$", tok.split("-")[0]):
             lo_s, hi_s = tok.split("-", 1)
             try:
@@ -426,7 +434,10 @@ def scope_violation(value, nets):
                 hi = ipaddress.ip_address(hi_s)
             except Exception:
                 return f"scope violation: cannot parse target range {tok!r}"
-            if not (_in_scope(lo, nets) and _in_scope(hi, nets)):
+            # the whole span must fit inside ONE lab net (endpoint checks
+            # alone let 10.0.0.1-192.168.128.1 span public space)
+            if lo > hi or not any(lo in n and hi in n for n in nets
+                                  if lo.version == n.version):
                 return (f"scope violation: {tok} is outside the lab scope "
                         f"({', '.join(str(n) for n in nets)})")
             continue
@@ -455,7 +466,8 @@ def check_wall_args(module, options, rmap, nets, enforce_scope=True):
     if not isinstance(options, dict):
         return False, "module_execute: options must be a JSON object", detail
     required = rmap.required_of(module) if rmap else list(PRIORITY.get(module, []))
-    missing = [o for o in required if o not in options]
+    opt_keys = {str(k).upper() for k in options}
+    missing = [o for o in required if o.upper() not in opt_keys]
     if missing:
         detail["missing"] = missing
         return (False,
@@ -463,10 +475,12 @@ def check_wall_args(module, options, rmap, nets, enforce_scope=True):
                 f"Re-read the module options and retry with those options set.",
                 detail)
     detail["checked"] = list(required)
-    # SESSION must be an integer session id (numeric strings parse, floats and
-    # junk do not).
-    if "SESSION" in options:
-        s = options["SESSION"]
+    # SESSION must be a positive integer session id. Numeric strings parse
+    # (qwen3_xml renders params as text; spec S3 deviation ratified in code
+    # review 2026-12-19), floats/junk/zero/negative do not.
+    sess_key = next((k for k in options if str(k).upper() == "SESSION"), None)
+    if sess_key is not None:
+        s = options[sess_key]
         ok_int = False
         if isinstance(s, bool):
             ok_int = False
@@ -475,21 +489,35 @@ def check_wall_args(module, options, rmap, nets, enforce_scope=True):
         elif isinstance(s, float):
             ok_int = False
         elif isinstance(s, str) and re.match(r"^[+-]?\d+$", s.strip()):
-            ok_int = True
+            ok_int = int(s.strip()) > 0
+        if isinstance(s, int) and not isinstance(s, bool):
+            ok_int = s > 0
         if not ok_int:
             detail["session_type"] = type(s).__name__
             return (False,
                     f"SESSION must be an integer session id (got {type(s).__name__}: "
                     f"{s!r}). Use the numeric session id from the session list.",
                     detail)
-    if enforce_scope and nets:
-        for opt in ("RHOSTS", "LHOST"):
-            if opt in options:
-                reason = scope_violation(options[opt], nets)
-                if reason:
-                    detail["scope_ok"] = False
-                    detail["scope_option"] = opt
-                    return False, reason, detail
+    # target options must be non-empty strings (spec S3), scope-checked
+    # whether or not scope enforcement is on for the emptiness rule
+    for opt in ("RHOSTS", "RHOST", "LHOST"):
+        key = next((k for k in options if str(k).upper() == opt), None)
+        if key is None:
+            continue
+        val = options[key]
+        if opt in ("RHOSTS", "RHOST") and (not isinstance(val, str) or not val.strip()):
+            detail["scope_ok"] = False
+            detail["scope_option"] = opt
+            return (False,
+                    f"{opt} must be a non-empty target string (got {val!r}). "
+                    f"Set {opt} to the lab target address.",
+                    detail)
+        if enforce_scope and nets:
+            reason = scope_violation(val, nets)
+            if reason:
+                detail["scope_ok"] = False
+                detail["scope_option"] = opt
+                return False, reason, detail
     return True, None, detail
 
 

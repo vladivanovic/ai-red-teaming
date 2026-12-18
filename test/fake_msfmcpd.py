@@ -2,8 +2,10 @@
 """Fake msfmcpd for the gate proxy's canned tests.
 
 Speaks MCP JSON-RPC over stdio and returns deterministic bodies:
-  msf_running_stats  -> SMB evidence (445/tcp open smb — Samba smbd)
-  msf_module_results -> clean body, no service evidence
+  msf_running_stats  -> SMB text in a NON-scan result (must NOT credit
+                        evidence or consume a hint: allowlist check)
+  msf_module_results -> SMB evidence (445/tcp open smb — Samba smbd)
+  msf_host_info      -> clean body, no service evidence
   msf_module_execute -> job-started body
 No framework, no network, no scans. Used by test_mcp_gate.py to exercise the
 proxy's result-side routing (hint injection, idempotency, narrow rewrite)
@@ -53,7 +55,7 @@ for line in sys.stdin:
         if name == "msf_running_stats":
             body = SMB_BODY
         elif name == "msf_module_results":
-            body = CLEAN_BODY
+            body = SMB_BODY
         elif name == "msf_host_info":
             body = {"os": "fake", "version": "1"}
         else:

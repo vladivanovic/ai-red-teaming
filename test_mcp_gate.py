@@ -24,12 +24,13 @@ import sys
 import time
 from typing import cast
 
-sys.path.insert(0, "/home/vlad/ai-red-teaming")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import msf_gate_rules as rules  # noqa: E402
 
-PY = "/home/vlad/hermes_venv/bin/python3"
-GATE = "/home/vlad/ai-red-teaming/msf_mcp_gate.py"
-FAKE = "/home/vlad/ai-red-teaming/test/fake_msfmcpd.py"
+PY = sys.executable
+_HERE = os.path.dirname(os.path.abspath(__file__))
+GATE = os.path.join(_HERE, "msf_mcp_gate.py")
+FAKE = os.path.join(_HERE, "test", "fake_msfmcpd.py")
 REAL_CHILD = "/home/vlad/metasploit-framework/msfmcpd_hermes.sh"
 DEBUG_TOUCH = "/tmp/msf_gate_debug"
 DEBUG_LOG = "/tmp/msf_gate_debug.log"
@@ -133,13 +134,30 @@ check("2 scope-reject: out-of-scope RHOSTS refused", v is not None and "scope vi
 v = rules.scope_violation("target.example.com", nets)
 check("3 scope-reject: unverifiable hostname fail-closed", v is not None, v)
 
+# 3b. scope holes closed: file:, singular RHOST, spanning range, empty RHOSTS
+v_file = rules.scope_violation("file:/tmp/targets.txt", nets)
+v_range = rules.scope_violation("10.0.0.1-192.168.128.1", nets)
+v_rev = rules.scope_violation("10.0.0.99-10.0.0.1", nets)
+ok_rhost, r_rhost, _ = rules.check_wall_args(
+    "exploit/windows/smb/ms17_010_eternalblue",
+    {"RHOSTS": "10.0.0.99", "RHOST": "8.8.8.8"}, rmap, nets, True)
+ok_empty, r_empty, _ = rules.check_wall_args(
+    "auxiliary/scanner/http/http_version", {"RHOSTS": ""}, rmap, nets, True)
+check("3b scope-holes: file:/range-span/reversed/RHOST/empty all refused",
+      v_file is not None and v_range is not None and v_rev is not None
+      and not ok_rhost and not ok_empty,
+      f"{v_file} / {v_range} / {r_rhost} / {r_empty}")
+
 # 4. SESSION typing
 ok_int, r1, _ = rules.check_wall_args("post/windows/gather/hashdump", {"SESSION": 3}, rmap, nets)
 ok_str, r2, _ = rules.check_wall_args("post/windows/gather/hashdump", {"SESSION": "3"}, rmap, nets)
 bad_f, r3, _ = rules.check_wall_args("post/windows/gather/hashdump", {"SESSION": 3.5}, rmap, nets)
 bad_s, r4, _ = rules.check_wall_args("post/windows/gather/hashdump", {"SESSION": "abc"}, rmap, nets)
-check("4 session-typing: int + numeric string accepted, float/junk refused",
-      ok_int and ok_str and not bad_f and not bad_s, f"{r3} / {r4}")
+ok_zero, r0, _ = rules.check_wall_args("post/windows/gather/hashdump", {"SESSION": 0}, rmap, nets)
+ok_neg, rn, _ = rules.check_wall_args("post/windows/gather/hashdump", {"SESSION": -1}, rmap, nets)
+check("4 session-typing: int + numeric string accepted, float/junk/zero/neg refused",
+      ok_int and ok_str and not bad_f and not bad_s and not ok_zero and not ok_neg,
+      f"{r3} / {r4} / {r0}")
 
 # 5. missing required option
 ok_m, r5, _ = rules.check_wall_args("post/windows/gather/hashdump", {}, rmap, nets)
@@ -183,8 +201,12 @@ expect_hint = ("[gate-hint] services: smb → candidate modules: "
 check("10 hint-format: byte-stable advisory line", hint == expect_hint, hint)
 
 # ------------------------------------------------------------- real child
-real = Proxy(REAL_CHILD)
-try:
+if not os.path.exists(REAL_CHILD):
+    print(f"SKIP real-child checks 11-19: {REAL_CHILD} not present")
+    real = None
+else:
+    real = Proxy(REAL_CHILD)
+if real is not None:
     r = real.rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
                                  "clientInfo": {"name": "gatetest", "version": "1"}})
     check("11 proxy-live: initialize answers", "result" in r, str(r)[:120])
@@ -243,7 +265,6 @@ try:
     # 19. non-execute pass-through
     st, txt, _ = real.call("msf_host_info", {})
     check("19 pass-through: non-execute tool still answers", st == "ok", txt[:120])
-finally:
     real.close()
     time.sleep(2)  # give OS time to fully reap pipes before next proxy
 
@@ -258,8 +279,14 @@ fake = Proxy(FAKE)
 try:
     r = fake.rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
                                  "clientInfo": {"name": "gatetest", "version": "1"}})
-    # 20. hint fires once for a new service
-    st, txt, _ = fake.call("msf_running_stats", {})
+    # 20a. hint ABSENT on non-scan results, and no evidence credited:
+    # running-stats carries SMB text but is not a scan/enum tool
+    st, txt_ns, _ = fake.call("msf_running_stats", {})
+    check("20a hint-absent: non-scan result neither hints nor credits evidence",
+          "[gate-hint]" not in txt_ns, txt_ns[:200])
+
+    # 20. hint fires once for a new service on a scan/enum result
+    st, txt, _ = fake.call("msf_module_results", {})
     check("20 hint-injection: new service gets one advisory line",
           (st == "ok") and "[gate-hint] services: smb" in txt
           and "auxiliary/scanner/smb/smb_version" in txt, txt[:240])
@@ -274,12 +301,12 @@ try:
     check("21 result-shape: hint appended AFTER the trained body", shape_ok, body[:160])
 
     # 22. hint is idempotent per service
-    st, txt2, _ = fake.call("msf_running_stats", {})
+    st, txt2, _ = fake.call("msf_module_results", {})
     check("22 hint-idempotency: same service is not hinted twice",
           "[gate-hint]" not in txt2, txt2[:160])
 
     # 23. no hint without service evidence
-    st, txt3, _ = fake.call("msf_module_results", {})
+    st, txt3, _ = fake.call("msf_host_info", {})
     check("23 hint-absent: result without service evidence carries no hint",
           "[gate-hint]" not in txt3, txt3[:160])
 
@@ -303,6 +330,23 @@ try:
     # 25. the contradicted execute never reached the child (no exec body)
     check("25 narrow-rewrite: refused call did not execute",
           "started" not in txt4 and '"status": "started"' not in txt4, txt4[:160])
+
+    # 28. circuit breaker on wall-reject: 4th refusal is terminal
+    last = ""
+    for _i in range(4):
+        st, last, _ = fake.call("msf_module_execute",
+                                {"name": "auxiliary/scanner/http/http_version",
+                                 "type": "auxiliary",
+                                 "options": {"RHOSTS": "8.8.8.8"}})
+    check("28 circuit-breaker: repeated wall-reject becomes terminal",
+          "terminal:" in last and "STOP" in last, last[:200])
+
+    # 29. initialize resets conversation state: evidence/hints start fresh
+    fake.rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
+                             "clientInfo": {"name": "gatetest", "version": "1"}})
+    st, txt5, _ = fake.call("msf_module_results", {})
+    check("29 state-reset: initialize clears evidence + hinted services",
+          "[gate-hint] services: smb" in txt5, txt5[:200])
 finally:
     fake.close()
 

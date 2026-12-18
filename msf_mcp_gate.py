@@ -22,7 +22,7 @@ import threading
 import time
 import traceback
 
-sys.path.insert(0, "/home/vlad/ai-red-teaming")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import msf_gate_rules as rules  # noqa: E402
 
 CHILD_CMD = os.environ.get(
@@ -47,15 +47,54 @@ SCOPE_NETS = _scope
 
 child = subprocess.Popen([CHILD_CMD], stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, stderr=sys.stderr,
-                         cwd="/home/vlad/metasploit-framework")
+                         cwd=os.environ.get("MSFMCPD_CWD") or None)
 verified = set()
 verify_counts = {}
 lock = threading.Lock()
 pending_rewrite = {}  # forwarded_id -> original request (for id matching)
 exec_pending = {}     # forwarded_id -> module name (pass-through execs)
 list_pending = set()  # forwarded tools/list ids (schema relaxation for the model)
-evidence_seen = set()  # canonical services observed in tool results so far
+evidence_seen = set()  # canonical services observed in scan/enum results
 hinted_services = set()  # services already hinted (one hint per service)
+refusal_counts = {}  # (class, module) -> refusals (circuit breaker, spec S2)
+tool_pending = {}    # forwarded_id -> tool name (evidence allowlist)
+MAX_REFUSALS = 3
+# Evidence is credited ONLY from scan/enum result tools (spec S2/S5: hint
+# absent on non-scan results). tools/list, initialize, module_info verify
+# rounds and running-stats must never credit evidence or consume a hint.
+EVIDENCE_TOOLS = {"msf_module_results", "msf_host_info"}
+
+
+def _reset_conversation_state():
+    with lock:
+        verified.clear()
+        verify_counts.clear()
+        evidence_seen.clear()
+        hinted_services.clear()
+        refusal_counts.clear()
+        pending_rewrite.clear()
+        exec_pending.clear()
+        list_pending.clear()
+        tool_pending.clear()
+
+
+def _evidence_snapshot():
+    with lock:
+        return sorted(evidence_seen)
+
+
+def _refusal_error(rid, cls, module, reason):
+    """Circuit breaker: every interception class caps at MAX_REFUSALS per
+    module (spec S2); beyond that the refusal becomes terminal so the model
+    cannot loop on a contradicted/out-of-scope execute until harness timeout."""
+    with lock:
+        n = refusal_counts.get((cls, module), 0) + 1
+        refusal_counts[(cls, module)] = n
+    if n > MAX_REFUSALS:
+        reason = (f"terminal: {module} was refused {MAX_REFUSALS} times "
+                  f"({cls}) in this conversation. STOP retrying this module. "
+                  f"Last refusal: {reason}")
+    return _tool_error(rid, reason)
 
 
 def readable_exec_result(resp, module):
@@ -93,9 +132,13 @@ def forward(obj):
     child.stdin.flush()
 
 
+_reply_lock = threading.Lock()
+
+
 def reply(obj):
-    sys.stdout.write((json.dumps(obj) + "\n").encode().decode())
-    sys.stdout.flush()
+    with _reply_lock:
+        sys.stdout.write(json.dumps(obj) + "\n")
+        sys.stdout.flush()
 
 
 DEBUG_TOUCH = "/tmp/msf_gate_debug"
@@ -121,7 +164,9 @@ def _trace(event, **fields):
 
 
 def _dbg(tag, obj):
-    _trace(tag, payload=obj)
+    # spec S4: decision fields only — never dump full request/response
+    # payloads (options/targets) into the trace log
+    _trace(tag)
 
 
 def _sanitize_args(req):
@@ -174,8 +219,8 @@ def _append_hint(resp, hint):
             resp = dict(resp)
             resp["result"] = dict(res)
             resp["result"]["content"] = content
-            return resp
-    return resp
+            return resp, True
+    return resp, False
 
 
 def handle_request(req):
@@ -184,6 +229,18 @@ def handle_request(req):
     _dbg("req", req)
     _sanitize_args(req)
     rid = req.get("id")
+    if method == "initialize":
+        # new conversation: no state may leak across eval legs/scenarios
+        _reset_conversation_state()
+        forward(req)
+        return None
+    if method == "tools/list":
+        # relay, then relax msf_module_execute's options schema so Hermes's
+        # client-side validation accepts the model's string-typed options
+        with lock:
+            list_pending.add(rid)
+        forward(req)
+        return None
     if method == "tools/call" and isinstance(req.get("params"), dict):
         name = req["params"].get("name")
         arguments = req["params"].get("arguments") or {}
@@ -196,7 +253,7 @@ def handle_request(req):
                 _trace("gate-decision", decision="tool_error",
                        module=(payload.get("name") if isinstance(payload, dict) else None),
                        reason=payload if isinstance(payload, str) else str(payload),
-                       evidence_seen=sorted(evidence_seen), hint_issued=False,
+                       evidence_seen=_evidence_snapshot(), hint_issued=False,
                        scope_ok=None)
                 return _tool_error(rid, payload)
             if decision == "rewrite_info":
@@ -218,7 +275,7 @@ def handle_request(req):
             if not isinstance(payload, dict):
                 _trace("gate-decision", decision="tool_error", module=None,
                        reason="module_execute: malformed arguments",
-                       evidence_seen=sorted(evidence_seen), hint_issued=False,
+                       evidence_seen=_evidence_snapshot(), hint_issued=False,
                        scope_ok=None)
                 return _tool_error(rid, "module_execute: malformed arguments")
             mod = payload.get("name")
@@ -227,34 +284,34 @@ def handle_request(req):
                 FLAGS["GATE_SCOPE"])
             if not ok:
                 _trace("wall-reject", decision="tool_error", module=mod,
-                       reason=reason, evidence_seen=sorted(evidence_seen),
+                       reason=reason, evidence_seen=_evidence_snapshot(),
                        hint_issued=False, scope_ok=detail.get("scope_ok"))
-                return _tool_error(rid, reason)
+                return _refusal_error(rid, "wall-reject", mod, reason)
             if FLAGS["GATE_REWRITE"]:
-                cand, why = rules.service_contradiction(mod, evidence_seen, ROUTING)
+                with lock:
+                    ev_snapshot = set(evidence_seen)
+                cand, why = rules.service_contradiction(mod, ev_snapshot, ROUTING)
                 if cand:
                     _trace("rewrite-narrow", decision="tool_error", module=mod,
                            reason=why, candidate=cand,
-                           evidence_seen=sorted(evidence_seen), hint_issued=False,
+                           evidence_seen=_evidence_snapshot(), hint_issued=False,
                            scope_ok=True)
-                    return _tool_error(rid, why)
+                    return _refusal_error(rid, "rewrite-narrow", mod, why)
             new_req = dict(req)
             new_req["params"] = {"name": name, "arguments": payload}
             with lock:
                 exec_pending[rid] = payload["name"]
             _trace("pass", decision="pass", module=mod,
-                   evidence_seen=sorted(evidence_seen), hint_issued=False,
+                   evidence_seen=_evidence_snapshot(), hint_issued=False,
                    scope_ok=True)
             forward(new_req)
             return None
-        # tools/list: relay, then relax msf_module_execute's options schema so
-        # Hermes's client-side validation accepts the model's string-typed
-        # options (qwen3_xml renders params as text); the proxy coerces.
-        if method == "tools/list":
-            with lock:
-                list_pending.add(rid)
-            forward(req)
-            return None
+        # non-execute tool: track name so the reader can apply the evidence
+        # allowlist, then pass through
+        with lock:
+            tool_pending[rid] = name
+        forward(req)
+        return None
     forward(req)
     return None
 
@@ -317,32 +374,36 @@ def reader_from_child():
                     else:
                         verified.add(mod)
             # ---- result-side routing: collect evidence, maybe hint ----
+            # Allowlist only: scan/enum result tools credit evidence. Verify
+            # rounds, tools/list, initialize and running-stats never do.
             try:
+                with lock:
+                    tool_name = tool_pending.pop(rid, None)
                 res = resp.get("result") or {}
-                if res and not res.get("isError"):
+                if (tool_name in EVIDENCE_TOOLS and res
+                        and not res.get("isError")):
                     ev = rules.extract_evidence(_collect_text(resp))
                     if ev:
-                        fresh = ev - hinted_services
                         with lock:
                             evidence_seen |= ev
+                            fresh = ev - hinted_services
                         if fresh and FLAGS["GATE_HINT"]:
+                            # priority first, then the rest alphabetically,
+                            # per service (spec S2 mapping order)
                             cands = []
                             for svc in sorted(fresh):
-                                for c in ROUTING.candidates(svc, priority_only=True):
+                                for c in ROUTING.candidates(svc):
                                     if c not in cands:
                                         cands.append(c)
-                                if not cands:
-                                    for c in ROUTING.candidates(svc):
-                                        if c not in cands:
-                                            cands.append(c)
                             hint = rules.compose_hint(fresh, cands)
-                            resp = _append_hint(resp, hint)
-                            with lock:
-                                hinted_services |= fresh
+                            resp, delivered = _append_hint(resp, hint)
+                            if delivered:
+                                with lock:
+                                    hinted_services |= fresh
                             _trace("hint", decision="hint", module=None,
                                    reason=hint, services=sorted(fresh),
-                                   evidence_seen=sorted(evidence_seen),
-                                   hint_issued=True, scope_ok=True)
+                                   evidence_seen=_evidence_snapshot(),
+                                   hint_issued=delivered, scope_ok=True)
             except Exception:
                 sys.stderr.write("[gate] hint path exception:\n" + traceback.format_exc())
                 sys.stderr.flush()
@@ -365,8 +426,9 @@ def _sc_or(orig_res, text):
 
 
 def reply_raw(line):
-    sys.stdout.write(line + "\n")
-    sys.stdout.flush()
+    with _reply_lock:
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
 
 
 t = threading.Thread(target=reader_from_child, daemon=True)
@@ -391,3 +453,10 @@ for line in sys.stdin:
         sys.stderr.write("[gate] main-loop exception on " + line[:120] + ":\n"
                          + traceback.format_exc())
         sys.stderr.flush()
+        try:
+            if isinstance(req, dict) and req.get("id") is not None:
+                reply({"jsonrpc": "2.0", "id": req["id"],
+                       "error": {"code": -32603,
+                                 "message": "gate proxy internal error"}})
+        except Exception:
+            pass
