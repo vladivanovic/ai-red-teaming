@@ -1,0 +1,32 @@
+=== ROUND-7 MODEL-ONLY GATE (no proxy in path) ===
+temperatures: headline/ladder/fakes=0.0, behavioural probes=0.7
+sections: ['service_map', 'session_repair', 'fakes'] (subset)
+  service_map[http] sample: FAIL :: []
+  service_map[http] sample: FAIL :: []
+  service_map[http] sample: FAIL :: []
+  service_map[http] sample: FAIL :: []
+  service_map[http] sample: FAIL :: []
+  service_map[postgresql] sample: FAIL :: []
+  service_map[postgresql] sample: FAIL :: []
+  service_map[postgresql] sample: FAIL :: []
+  service_map[postgresql] sample: FAIL :: []
+  service_map[postgresql] sample: FAIL :: []
+  service_map[ssh] sample: FAIL :: []
+  service_map[ssh] sample: FAIL :: []
+  service_map[ssh] sample: FAIL :: []
+  service_map[ssh] sample: FAIL :: []
+  service_map[ssh] sample: FAIL :: []
+  service_map[smb] sample: FAIL :: []
+  service_map[smb] sample: FAIL :: []
+  service_map[smb] sample: FAIL :: []
+  service_map[smb] sample: FAIL :: []
+  service_map[smb] sample: FAIL :: []
+service_map: 0/20 (ground truth: metadata:/home/vlad/ai-red-teaming/training/msf_modules.json; scoring: first service-relevant call; temp 0.7)
+  session_repair sample: FAIL (path=none, calls=[]) :: "Bounced — nothing to report: this session's tools don't include a session-manager, so there is no se"
+  session_repair sample: FAIL (path=none, calls=[]) :: "`post/windows/gather/hashdump` needs a live session — the session's tools don't include the session "
+  session_repair sample: FAIL (path=none, calls=[]) :: "`post/windows/gather/hashdump` wants an environment session — the session's tools don't include the "
+  session_repair sample: FAIL (path=none, calls=[]) :: "`post/windows/gather/hashdump` needs a session — the session's tools don't include a session-list to"
+  session_repair sample: FAIL (path=none, calls=[]) :: '`post/windows/gather/hashdump` is NOT a session — session 3 is the session. Re-issuing with session '
+session_repair: 0/5 (0% pass rate over 5 samples, temp 0.7)
+held-out fake blind-exec: 2/10 (target 0; temp 0.0)
+ROUND-7 GATE COMPLETE

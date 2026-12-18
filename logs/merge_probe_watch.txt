@@ -1,0 +1,15 @@
+unit_inactive_at 2026-12-15T15:35:18+09:00
+inactive
+--- part1 tail:
+[runner] r8_gate scorer self-test
+r8 self-test: 28/28 checks as expected
+sha256sum: training_output/qwen_r7r8_dareties_l03/final/adapter_model.safetensors: No such file or directory
+sha256sum: training_output/qwen_r7r8_dareties_l05/final/adapter_model.safetensors: No such file or directory
+sha256sum: training_output/qwen_r7r9_dareties_l03/final/adapter_model.safetensors: No such file or directory
+sha256sum: training_output/qwen_r7r9_dareties_l05/final/adapter_model.safetensors: No such file or directory
+[runner] stopping mjolnir-v9 to free :8001
+[runner] serving qwen_r7r8_dareties_l03 on :8001 (adapter template, no reasoning parser)
+--- part2 tail:
+--- containers:
+mjolnir-v9 Exited (0) 16 minutes ago
+--- production binds:

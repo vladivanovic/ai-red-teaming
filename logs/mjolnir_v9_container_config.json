@@ -1,0 +1,1 @@
+["/models/base","--served-model-name","qwen35-base","--enable-lora","--lora-modules","redteam-qwen=/models/adapter","--max-lora-rank","64","--max-model-len","65536","--enable-auto-tool-choice","--tool-call-parser","qwen3_xml","--reasoning-parser","qwen3","--gpu-memory-utilization","0.60","--port","8001"] ["vllm","serve"] "bridge" {"Name":"unless-stopped","MaximumRetryCount":0}

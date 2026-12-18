@@ -1,0 +1,7 @@
+{
+  "lab_cidrs": [
+    "10.0.0.0/24",
+    "192.168.128.0/24"
+  ],
+  "note": "Lab targets only. 10.0.0.0/24 = r7/r8i gate LAB (10.0.0.99); 192.168.128.0/24 = gate3 LAB (192.168.128.224). The proxy refuses out-of-scope RHOSTS/LHOST (fail-closed). Gate this file with the repo, not with ad-hoc edits."
+}

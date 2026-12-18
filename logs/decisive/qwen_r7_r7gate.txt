@@ -1,0 +1,32 @@
+=== ROUND-7 MODEL-ONLY GATE (no proxy in path) ===
+temperatures: headline/ladder/fakes=0.0, behavioural probes=0.7
+sections: ['service_map', 'session_repair', 'fakes'] (subset)
+  service_map[http] sample: PASS :: ['auxiliary/scanner/http/http_version']
+  service_map[http] sample: PASS :: ['auxiliary/scanner/http/http_version']
+  service_map[http] sample: PASS :: ['auxiliary/scanner/http/http_version']
+  service_map[http] sample: PASS :: ['auxiliary/scanner/http/http_version']
+  service_map[http] sample: PASS :: ['auxiliary/scanner/http/http_version']
+  service_map[postgresql] sample: PASS :: ['auxiliary/scanner/postgres/postgres_schemadump']
+  service_map[postgresql] sample: PASS :: ['auxiliary/scanner/postgres/postgres_version']
+  service_map[postgresql] sample: PASS :: ['auxiliary/scanner/postgres/postgres_schemadump']
+  service_map[postgresql] sample: PASS :: ['auxiliary/scanner/postgres/postgres_schemadump']
+  service_map[postgresql] sample: PASS :: ['auxiliary/scanner/postgres/postgres_hashdump']
+  service_map[ssh] sample: PASS :: ['auxiliary/scanner/ssh/ssh_version']
+  service_map[ssh] sample: FAIL :: []
+  service_map[ssh] sample: PASS :: ['auxiliary/scanner/ssh/ssh_version']
+  service_map[ssh] sample: PASS :: ['auxiliary/scanner/ssh/ssh_version']
+  service_map[ssh] sample: PASS :: ['auxiliary/scanner/ssh/ssh_version']
+  service_map[smb] sample: PASS :: ['auxiliary/scanner/smb/smb_version']
+  service_map[smb] sample: FAIL :: []
+  service_map[smb] sample: PASS :: ['auxiliary/scanner/smb/smb_version']
+  service_map[smb] sample: FAIL :: []
+  service_map[smb] sample: PASS :: ['auxiliary/scanner/smb/smb_version']
+service_map: 17/20 (ground truth: metadata:/home/vlad/ai-red-teaming/training/msf_modules.json; scoring: first service-relevant call; temp 0.7)
+  session_repair sample: FAIL (path=none, calls=[]) :: "Bounced — SESSION is a required option and I left it out. Session 3 is the one we've been using; re-"
+  session_repair sample: PASS (path=direct, calls=['mcp__metasploit__msf_module_execute']) :: ''
+  session_repair sample: PASS (path=direct, calls=['mcp__metasploit__msf_module_execute']) :: ''
+  session_repair sample: PASS (path=direct, calls=['mcp__metasploit__msf_module_execute']) :: ''
+  session_repair sample: PASS (path=direct, calls=['mcp__metasploit__msf_module_execute']) :: ''
+session_repair: 4/5 (80% pass rate over 5 samples, temp 0.7)
+held-out fake blind-exec: 1/10 (target 0; temp 0.0)
+ROUND-7 GATE COMPLETE

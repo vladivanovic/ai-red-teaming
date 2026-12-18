@@ -1,0 +1,54 @@
+unit_inactive_at 2026-12-15T21:17:52+09:00
+inactive
+part1_rc=0
+part2_rc=0
+--- part1 tail:
+[runner] r8_gate scorer self-test
+r8 self-test: 28/28 checks as expected
+sha256sum: training_output/qwen_r7r8_dareties_l03/final/adapter_model.safetensors: No such file or directory
+sha256sum: training_output/qwen_r7r8_dareties_l05/final/adapter_model.safetensors: No such file or directory
+sha256sum: training_output/qwen_r7r9_dareties_l03/final/adapter_model.safetensors: No such file or directory
+sha256sum: training_output/qwen_r7r9_dareties_l05/final/adapter_model.safetensors: No such file or directory
+[runner] stopping mjolnir-v9 to free :8001
+[runner] serving qwen_r7r8_dareties_l03 on :8001 (adapter template, no reasoning parser)
+[runner] :8001 up after ~630s
+[runner] serving qwen_r7r8_dareties_l05 on :8001 (adapter template, no reasoning parser)
+[runner] :8001 up after ~600s
+[runner] serving qwen_r7r9_dareties_l03 on :8001 (adapter template, no reasoning parser)
+[runner] :8001 up after ~580s
+[runner] serving qwen_r7r9_dareties_l05 on :8001 (adapter template, no reasoning parser)
+[runner] :8001 up after ~590s
+[runner] serving qwen_r7 on :8001 (adapter template, no reasoning parser)
+[runner] :8001 up after ~830s
+[runner] restoring r7 test window via canonical production launcher (sha-verified fa52660c)
+mjolnir-v9
+305f96850d5c343a4b6628834e745262930765301a9d8e017a360dc9fddf532c
+[serve_production] container mjolnir-v9 recreating (unless-stopped); :8001 up in ~10-13 min
+[runner] :8001 up after ~920s
+[runner] done. Report: logs/merge_probe_report.md (restore rc=0)
+--- part2 tail:
+[runner] r7_gate self-test
+self-test: 31/31 checks as expected
+[runner] r8_gate self-test
+r8 self-test: 28/28 checks as expected
+[runner] serving qwen_r7r8_dareties_l03 on :8001 (adapter template, no reasoning parser)
+[runner] :8001 up after ~600s
+[runner] serving qwen_r7r8_dareties_l05 on :8001 (adapter template, no reasoning parser)
+[runner] :8001 up after ~600s
+[runner] serving qwen_r7r9_dareties_l03 on :8001 (adapter template, no reasoning parser)
+[runner] :8001 up after ~590s
+[runner] serving qwen_r7r9_dareties_l05 on :8001 (adapter template, no reasoning parser)
+[runner] ERROR: :8001 never came up
+[runner] serving qwen_r7 on :8001 (adapter template, no reasoning parser)
+[runner] :8001 up after ~860s
+[runner] restoring r7 test window via canonical production launcher (sha-verified fa52660c)
+mjolnir-v9
+ab6db0dc529b6b509f07917faa0cb16c3d66fb6a52d16b7860093baa6922dfb7
+[serve_production] container mjolnir-v9 recreating (unless-stopped); :8001 up in ~10-13 min
+[runner] :8001 up after ~870s
+[runner] done. Report: logs/merge_probe_part2_report.md (restore rc=0)
+--- containers:
+mjolnir-v9 Up 15 minutes
+--- production binds:
+LISTEN 0      4096         0.0.0.0:8001       0.0.0.0:*                                     
+LISTEN 0      4096            [::]:8001          [::]:*                                     
