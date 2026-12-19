@@ -4,8 +4,13 @@
 Speaks MCP JSON-RPC over stdio and returns deterministic bodies:
   msf_running_stats  -> SMB text in a NON-scan result (must NOT credit
                         evidence or consume a hint: allowlist check)
-  msf_module_results -> SMB evidence (445/tcp open smb — Samba smbd)
-  msf_host_info      -> clean body, no service evidence
+  msf_module_results -> SMB evidence (445/tcp open smb — Samba smbd);
+                        with {"uuid": "null-shape"} returns the REAL msfmcpd
+                        completed shape {"status":"completed","result":null}
+  msf_service_info   -> REAL msfmcpd shape (captured live 2026-12-19 on the
+                        gate3 lab, sanitised: 192.168.128.224 -> 10.0.0.99,
+                        internal 192.168.10.34 -> 10.0.0.98), data-list rows
+  msf_host_info      -> REAL msfmcpd shape (sanitised): alive host, no ports
   msf_module_execute -> job-started body
 No framework, no network, no scans. Used by test_mcp_gate.py to exercise the
 proxy's result-side routing (hint injection, idempotency, narrow rewrite)
@@ -25,6 +30,8 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "msf_host_info", "description": "host info",
      "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "msf_service_info", "description": "known services",
+     "inputSchema": {"type": "object", "properties": {}}},
 ]
 
 SMB_BODY = {"status": "ok", "results": [
@@ -32,6 +39,34 @@ SMB_BODY = {"status": "ok", "results": [
      "banner": "Samba smbd 4.11.0", "os": "Linux"}]}
 CLEAN_BODY = {"status": "ok", "results": [
     {"target": "10.0.0.99", "port": 12345, "note": "no banner"}]}
+
+# REAL msfmcpd shapes, captured live 2026-12-19 and sanitised to the fake
+# section's lab host (10.0.0.99). service_info rows mirror the DB metadata
+# tool exactly (data-list, state/name/info fields, one nameless row to prove
+# no-token conservatism); host_info rows carry no ports.
+SERVICE_INFO_BODY = {"metadata": {"count": 6, "workspace": "fake-lab"},
+                     "data": [
+    {"host_address": "10.0.0.99", "port": 22, "protocol": "tcp",
+     "state": "open", "name": "ssh",
+     "info": "SSH-2.0-OpenSSH_10.2p1"},
+    {"host_address": "10.0.0.99", "port": 80, "protocol": "tcp",
+     "state": "open", "name": "http",
+     "info": "Apache/2.2.8 (Ubuntu) DAV/2"},
+    {"host_address": "10.0.0.99", "port": 3389, "protocol": "tcp",
+     "state": "open", "name": "rdp", "info": "Requires NLA: No"},
+    {"host_address": "10.0.0.99", "port": 5432, "protocol": "tcp",
+     "state": "open", "name": "postgres",
+     "info": "RDBMS: PostgreSQL 14.10; cluster at 10.0.0.98"},
+    {"host_address": "10.0.0.99", "port": 2379, "protocol": "tcp",
+     "state": "open", "name": "", "info": "Splunkd"},
+    {"host_address": "10.0.0.99", "port": 8191, "protocol": "tcp",
+     "state": "closed", "name": "http", "info": "refused"}]}
+HOST_INFO_BODY = {"metadata": {"count": 1, "workspace": "fake-lab"},
+                  "data": [
+    {"address": "10.0.0.99", "mac_address": "",
+     "hostname": "10.0.0.99", "state": "alive", "os_name": "Linux",
+     "os_flavor": "", "purpose": "server"}]}
+NULL_RESULTS_BODY = {"status": "completed", "result": None}
 
 for line in sys.stdin:
     line = line.strip()
@@ -55,9 +90,13 @@ for line in sys.stdin:
         if name == "msf_running_stats":
             body = SMB_BODY
         elif name == "msf_module_results":
-            body = SMB_BODY
+            args = (req.get("params") or {}).get("arguments") or {}
+            body = (NULL_RESULTS_BODY if args.get("uuid") == "null-shape"
+                    else SMB_BODY)
         elif name == "msf_host_info":
-            body = {"os": "fake", "version": "1"}
+            body = HOST_INFO_BODY
+        elif name == "msf_service_info":
+            body = SERVICE_INFO_BODY
         else:
             body = {"status": "started", "job_id": 1, "uuid": "fake-uuid"}
         result = {"content": [{"type": "text", "text": json.dumps(body)}],

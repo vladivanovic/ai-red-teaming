@@ -347,6 +347,40 @@ try:
     st, txt5, _ = fake.call("msf_module_results", {})
     check("29 state-reset: initialize clears evidence + hinted services",
           "[gate-hint] services: smb" in txt5, txt5[:200])
+
+    # ---- REAL-shape fixtures (captured live on the gate3 lab 2026-12-19,
+    # sanitised; served by the fake child as regression) --------------------
+    # 30. msf_service_info data-list credits the DB services and fires hint
+    st, txt6, _ = fake.call("msf_service_info", {})
+    check("30 real-shape service_info: DB services credited, one advisory line",
+          (st == "ok")
+          and "[gate-hint] services: http,postgres,rdp,ssh → " in txt6,
+          txt6[:400])
+
+    # 31. real-shape idempotency: same services not re-hinted
+    st, txt7, _ = fake.call("msf_service_info", {})
+    check("31 real-shape idempotency: no re-hint for credited services",
+          "[gate-hint]" not in txt7, txt7[:200])
+
+    # 32. real-shape host_info (alive host, NO ports): no tokens, no hint
+    st, txt8, _ = fake.call("msf_host_info", {})
+    check("32 real-shape host_info: no service tokens, no hint",
+          "[gate-hint]" not in txt8 and "rdp" not in txt8, txt8[:200])
+
+    # 33. REAL msfmcpd completed-with-null body (job output not surfaced
+    # through module_results — specs/msfmcpd-job-output.md): no credit, no hint
+    st, txt9, _ = fake.call("msf_module_results", {"uuid": "null-shape"})
+    check("33 real module_results null-shape: no evidence, no hint",
+          "[gate-hint]" not in txt9, txt9[:200])
+
+    # 34. narrow rewrite driven by REAL-shape evidence: ftp family was never
+    # evidenced by service_info, so the exec is refused and never executes
+    st, txta, _ = fake.call("msf_module_execute",
+                            {"name": "auxiliary/scanner/ftp/ftp_version",
+                             "type": "auxiliary",
+                             "options": {"RHOSTS": "10.0.0.99"}})
+    check("34 real-shape evidence: contradicted family refused, never executed",
+          (st == "isError") and "service mismatch" in txta, txta[:240])
 finally:
     fake.close()
 

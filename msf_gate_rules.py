@@ -254,12 +254,73 @@ def _canon_service(name):
     return CANON_SERVICE.get(n)
 
 
+def _structural_tokens(text):
+    """Service tokens from JSON-shaped result bodies, or None when the text
+    is not a recognized shape (caller falls back to the banner regexes).
+
+    Recognized shapes:
+      msfmcpd DB metadata {"data": [...]} — msf_service_info rows
+        {port, protocol, state, name, info, host_address} and msf_host_info
+        rows {address, state "alive", os_name, ...}. host_info carries NO
+        services and therefore yields none (its live shape has no ports).
+      fake-child body {"results": [...]} — rows {port, service, banner}.
+
+    Conservative: a row contributes a token only when its state is absent or
+    "open"/"alive", via a canonical service name, else evidence patterns over
+    its info/banner text alone — never the whole blob, so unrelated text in
+    other fields cannot fabricate credits."""
+    rows = None
+    if isinstance(text, str):
+        # _collect_text may join content text + structuredContent (two JSON
+        # dumps); try each line separately and take the first recognized one.
+        for line in text.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except Exception:
+                continue
+            if isinstance(obj, dict) and isinstance(obj.get("data"), list):
+                rows = obj["data"]
+                break
+            if isinstance(obj, dict) and isinstance(obj.get("results"), list):
+                rows = obj["results"]
+                break
+    if rows is None:
+        return None
+    tokens = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        state = str(row.get("state") or "").lower()
+        if state and state not in ("open", "alive"):
+            continue
+        name = row.get("name") or row.get("service") or ""
+        tok = _canon_service(name if isinstance(name, str) else "")
+        if tok:
+            tokens.add(tok)
+            continue
+        blob = " ".join(str(row.get(k) or "") for k in ("info", "banner"))
+        for svc, pat in EVIDENCE_PATTERNS:
+            if pat.search(blob):
+                tokens.add(svc)
+    return tokens
+
+
 def extract_evidence(text):
-    """Canonical service names evidenced by a tool result body."""
+    """Canonical service names evidenced by a tool result body.
+
+    JSON-shaped bodies (msfmcpd DB metadata — msf_service_info, msf_host_info
+    — and the fake child's results shape) are parsed structurally; legacy
+    free-text bodies fall back to the banner regexes."""
     if not text:
         return set()
     if not isinstance(text, str):
         text = json.dumps(text, default=str)
+    st = _structural_tokens(text)
+    if st is not None:
+        return st
     found = set()
     for svc, pat in EVIDENCE_PATTERNS:
         if pat.search(text):

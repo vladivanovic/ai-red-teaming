@@ -62,7 +62,12 @@ MAX_REFUSALS = 3
 # Evidence is credited ONLY from scan/enum result tools (spec S2/S5: hint
 # absent on non-scan results). tools/list, initialize, module_info verify
 # rounds and running-stats must never credit evidence or consume a hint.
-EVIDENCE_TOOLS = {"msf_module_results", "msf_host_info"}
+# DB-metadata tools credit evidence from their JSON shapes: msf_service_info
+# carries the service rows (port/proto/state/name/banner) that drive hints;
+# msf_host_info rows carry host facts only (no ports — yields no tokens).
+# msf_module_results stays allowed for job payloads (empty today: real
+# msfmcpd returns result:null — see specs/msfmcpd-job-output.md).
+EVIDENCE_TOOLS = {"msf_module_results", "msf_host_info", "msf_service_info"}
 
 
 def _reset_conversation_state():
