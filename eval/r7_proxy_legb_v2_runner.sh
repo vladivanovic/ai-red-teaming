@@ -9,9 +9,11 @@ log(){ date +"%H:%M:%S $*"; }
 log "leg B v2 start. HEAD $(git rev-parse --short HEAD) branch $(git rev-parse --abbrev-ref HEAD)"
 
 # serving must already be r7 on :8001 — fail fast, no re-serve
-mount=$(curl -s --max-time 5 http://127.0.0.1:8001/v1/models | grep -o '"model":"[^"]*"' | head -1)
-if [ -z "$mount" ]; then log "FATAL: nothing serving on :8001"; exit 2; fi
-log "serving mount: $mount"
+# (probe: /v1/models uses "id", not "model"; adapter must be redteam-qwen)
+if ! curl -s --max-time 5 http://127.0.0.1:8001/v1/models | grep -q redteam-qwen; then
+  log "FATAL: :8001 not serving the r7 adapter (redteam-qwen)"; exit 2
+fi
+log "serving mount verified: redteam-qwen adapter on qwen35-base"
 
 # fresh debug trace (canned-suite leftovers truncated, touch removed)
 rm -f /tmp/msf_gate_debug
