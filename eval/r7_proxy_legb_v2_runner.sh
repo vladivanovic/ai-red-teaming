@@ -15,8 +15,10 @@ if ! curl -s --max-time 5 http://127.0.0.1:8001/v1/models | grep -q redteam-qwen
 fi
 log "serving mount verified: redteam-qwen adapter on qwen35-base"
 
-# fresh debug trace (canned-suite leftovers truncated, touch removed)
-rm -f /tmp/msf_gate_debug
+# fresh debug trace — the gate writes trace records ONLY while the touch
+# file exists (env var alone enables stderr lines only), so TOUCH it and
+# truncate the log; never rm (that silently kills the trace).
+touch /tmp/msf_gate_debug
 : > /tmp/msf_gate_debug.log 2>/dev/null || true
 
 log "running gate3_v2 through the stack"
