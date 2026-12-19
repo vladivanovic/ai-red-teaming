@@ -381,6 +381,27 @@ try:
                              "options": {"RHOSTS": "10.0.0.99"}})
     check("34 real-shape evidence: contradicted family refused, never executed",
           (st == "isError") and "service mismatch" in txta, txta[:240])
+
+    # 35. multi-fresh hint round-robin (gate3_v2 rdp finding 2026-12-19):
+    # a flat 5-candidate cap let the alphabetically-first family eat every
+    # slot, so rdp/postgres/ssh got NO candidates and the model could not
+    # find their modules. Round-robin per service (priority first): every
+    # fresh family's priority scanner must appear in ONE advisory line.
+    fake.rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
+                            "clientInfo": {"name": "gatetest", "version": "1"}})
+    st, txtb, _ = fake.call("msf_service_info", {})
+    first = [f"auxiliary/scanner/{f}/{f}_version" for f in
+             ("http", "postgres", "rdp", "ssh")]
+    # rdp's priority candidate is rdp_scanner, not rdp_version — pull the
+    # real per-family priority module from the routing map and require all
+    # four first-round picks in order, with each family present at all.
+    rr = [rmap.candidates(f)[0] for f in ("http", "postgres", "rdp", "ssh")]
+    ok35 = (st == "ok") and (f"candidate modules: {rr[0]}" in txtb) \
+        and all(c in txtb for c in rr)
+    check("35 multi-fresh hint: every family carries candidates (no cap starvation)",
+          ok35 and txtb.index(rr[0]) < txtb.index(rr[1]) < txtb.index(rr[2])
+          < txtb.index(rr[3]),
+          txtb[:400])
 finally:
     fake.close()
 

@@ -394,13 +394,20 @@ def reader_from_child():
                             fresh = ev - hinted_services
                         if fresh and FLAGS["GATE_HINT"]:
                             # priority first, then the rest alphabetically,
-                            # per service (spec S2 mapping order)
+                            # per service (spec S2 mapping order). Round-robin
+                            # so one alphabetical neighbour cannot starve the
+                            # others: a 4-fresh-family conversation must carry
+                            # candidates for EVERY family, else the model is
+                            # left to prior-guess module names (gate3_v2 rdp
+                            # finding: 0/5 execs with a flat 5-cap).
                             cands = []
-                            for svc in sorted(fresh):
-                                for c in ROUTING.candidates(svc):
-                                    if c not in cands:
-                                        cands.append(c)
-                            hint = rules.compose_hint(fresh, cands)
+                            for rank in range(2):
+                                for svc in sorted(fresh):
+                                    cl = ROUTING.candidates(svc)
+                                    if rank < len(cl) and cl[rank] not in cands:
+                                        cands.append(cl[rank])
+                            hint = rules.compose_hint(fresh, cands,
+                                                      max_candidates=8)
                             resp, delivered = _append_hint(resp, hint)
                             if delivered:
                                 with lock:
