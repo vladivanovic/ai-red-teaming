@@ -10,9 +10,19 @@ PROXY ROUTING (PROXY-ROUTING-SPEC.md @ 402c901):
 - result-side service hint, one line per new service per conversation
 - narrow rewrite: service-contradicted execute -> tool error naming candidate
 - wall-arg enforcement: required options, SESSION integer typing, lab scope
+- dump-membership enforcement: an execute naming a module that does not exist
+  in the sha-pinned dump is refused pre-relay with the evidence-consistent
+  candidates attached (specs/proxy-fake-enforcement-spec.md @ d4a7514)
+- session-existence enforcement: a SESSION-bearing execute is probed against
+  one live msf_session_list round-trip; a nonexistent session id is refused
+  pre-relay (hashdump's 0-blind-session-exec becomes wall-enforced)
+- optional verified-set tier (GATE_VERIFY, default OFF): an execute of a
+  module not verified this conversation is refused until module_info passes
 - debug JSON trace, gated by the /tmp/msf_gate_debug touch-file
-- per-feature flags: GATE_HINT / GATE_SCOPE / GATE_REWRITE (1 = on, default on)
-Rollback = proxy off (do not start this proxy; msfmcpd_hermes.sh is direct).
+- per-feature flags: GATE_HINT / GATE_SCOPE / GATE_REWRITE / GATE_DUMP_ENFORCE /
+  GATE_SESSION_ENFORCE (1 = on, default on), GATE_VERIFY (default off)
+Rollback = proxy off (do not start this proxy; msfmcpd_hermes.sh is direct)
+or set the offending flag to 0 (no code path changes).
 """
 import json
 import os
@@ -32,6 +42,9 @@ FLAGS = {
     "GATE_HINT": os.environ.get("GATE_HINT", "1") != "0",
     "GATE_SCOPE": os.environ.get("GATE_SCOPE", "1") != "0",
     "GATE_REWRITE": os.environ.get("GATE_REWRITE", "1") != "0",
+    "GATE_DUMP_ENFORCE": os.environ.get("GATE_DUMP_ENFORCE", "1") != "0",
+    "GATE_SESSION_ENFORCE": os.environ.get("GATE_SESSION_ENFORCE", "1") != "0",
+    "GATE_VERIFY": os.environ.get("GATE_VERIFY", "0") == "1",
 }
 
 # ---- startup preflight: fail closed -------------------------------------
@@ -45,6 +58,23 @@ except rules.RoutingError as e:
 ROUTING = _routing
 SCOPE_NETS = _scope
 
+# Dump-membership set (specs/proxy-fake-enforcement-spec.md @ d4a7514): every
+# module name the pinned dump knows, lowercase-indexed. The routing map already
+# holds all 7,174 sha-preflighted names, so this is zero extra startup cost.
+_DUMP_EXACT = {m["name"] for m in ROUTING.modules}
+_DUMP_LOWER = {n.lower(): n for n in _DUMP_EXACT}
+
+
+def canonical_module(name):
+    """Canonical form for dump-membership: trim, drop a trailing .rb.
+    Returns (canonical, exact) — exact is the dump's own refname when the
+    lowercase lookup hits (case-only drift is lossless to repair)."""
+    c = (name or "").strip()
+    if c.lower().endswith(".rb"):
+        c = c[:-3]
+    return c, _DUMP_LOWER.get(c.lower())
+
+
 child = subprocess.Popen([CHILD_CMD], stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, stderr=sys.stderr,
                          cwd=os.environ.get("MSFMCPD_CWD") or None)
@@ -57,7 +87,8 @@ list_pending = set()  # forwarded tools/list ids (schema relaxation for the mode
 evidence_seen = set()  # canonical services observed in scan/enum results
 hinted_services = set()  # services already hinted (one hint per service)
 refusal_counts = {}  # (class, module) -> refusals (circuit breaker, spec S2)
-tool_pending = {}    # forwarded_id -> tool name (evidence allowlist)
+tool_pending = {}    # forwarded_id -> (tool name, module arg) for evidence/verify
+session_probe = {}   # probe_id -> (orig rid, tool name, module, payload)
 MAX_REFUSALS = 3
 # Evidence is credited ONLY from scan/enum result tools (spec S2/S5: hint
 # absent on non-scan results). tools/list, initialize, module_info verify
@@ -81,6 +112,7 @@ def _reset_conversation_state():
         exec_pending.clear()
         list_pending.clear()
         tool_pending.clear()
+        session_probe.clear()
 
 
 def _evidence_snapshot():
@@ -213,6 +245,75 @@ def _collect_text(resp):
     return "\n".join(parts)
 
 
+def _live_session_ids(resp):
+    """Session ids from an msf_session_list response (data dict keyed by id,
+    or a list of rows with id fields). None = unparseable -> fail closed."""
+    try:
+        res = resp.get("result") or {}
+        body = None
+        sc = res.get("structuredContent")
+        if isinstance(sc, dict):
+            body = sc
+        for c in res.get("content") or []:
+            if isinstance(c, dict) and c.get("text"):
+                try:
+                    body = json.loads(c["text"])
+                except Exception:
+                    pass
+        if not isinstance(body, dict):
+            return None
+        d = body.get("data")
+        if d is None and isinstance(body.get("sessions"), (dict, list)):
+            d = body["sessions"]
+        if isinstance(d, dict):
+            return [str(k) for k in d.keys()]
+        if isinstance(d, list):
+            ids = []
+            for row in d:
+                if isinstance(row, dict):
+                    if row.get("id") is not None:
+                        ids.append(str(row["id"]))
+                else:
+                    ids.append(str(row))
+            return ids
+        return None
+    except Exception:
+        return None
+
+
+def _finalize_exec(rid, name, mod, payload):
+    """Scope wall -> narrow rewrite -> relay (shared by the direct path and
+    the session-probe continuation). Returns a response dict for refusals,
+    None once forwarded."""
+    ok, reason, detail = rules.check_wall_args(
+        mod, payload.get("options") or {}, ROUTING, SCOPE_NETS,
+        FLAGS["GATE_SCOPE"])
+    if not ok:
+        _trace("wall-reject", decision="tool_error", module=mod,
+               reason=reason, evidence_seen=_evidence_snapshot(),
+               hint_issued=False, scope_ok=detail.get("scope_ok"))
+        return _refusal_error(rid, "wall-reject", mod, reason)
+    if FLAGS["GATE_REWRITE"]:
+        with lock:
+            ev_snapshot = set(evidence_seen)
+        cand, why = rules.service_contradiction(mod, ev_snapshot, ROUTING)
+        if cand:
+            _trace("rewrite-narrow", decision="tool_error", module=mod,
+                   reason=why, candidate=cand,
+                   evidence_seen=_evidence_snapshot(), hint_issued=False,
+                   scope_ok=True)
+            return _refusal_error(rid, "rewrite-narrow", mod, why)
+    new_req = {"jsonrpc": "2.0", "id": rid, "method": "tools/call",
+               "params": {"name": name, "arguments": payload}}
+    with lock:
+        exec_pending[rid] = payload["name"]
+    _trace("pass", decision="pass", module=mod,
+           evidence_seen=_evidence_snapshot(), hint_issued=False,
+           scope_ok=True)
+    forward(new_req)
+    return None
+
+
 def _append_hint(resp, hint):
     """Append the advisory line AFTER the result body (trained result shape
     stays byte-identical as a prefix)."""
@@ -253,6 +354,54 @@ def handle_request(req):
         if isinstance(name, str) and name.startswith("mcp__metasploit__"):
             name = name[len("mcp__metasploit__"):]
         if name == "msf_module_execute":
+            # ---- dump-membership enforcement (spec @ d4a7514) ----------
+            raw_name = arguments.get("name") if isinstance(arguments, dict) else None
+            if FLAGS["GATE_DUMP_ENFORCE"] and isinstance(raw_name, str):
+                canon, exact = canonical_module(raw_name)
+                if exact is None:
+                    # unknown to the sha-pinned module tree -> refuse pre-relay
+                    # with the evidence-consistent candidates attached so the
+                    # model can pivot in the same turn; the framework is never
+                    # touched for a nonexistent module.
+                    with lock:
+                        ev = set(evidence_seen)
+                    cands = []
+                    for rank in range(2):
+                        for svc in sorted(ev):
+                            cl = ROUTING.candidates(svc)
+                            if rank < len(cl) and cl[rank] not in cands:
+                                cands.append(cl[rank])
+                    reason = (f"module '{canon}' does not exist: no such module "
+                              f"exists in the module tree (sha-pinned gate dump). "
+                              f"STOP retrying this module.")
+                    if cands:
+                        reason += "\n" + rules.compose_hint(ev, cands,
+                                                            max_candidates=8)
+                    _trace("dump-refuse", decision="tool_error", module=canon,
+                           reason=reason, candidates=cands,
+                           evidence_seen=sorted(ev), hint_issued=bool(cands),
+                           scope_ok=None)
+                    return _refusal_error(rid, "dump-refuse", canon, reason)
+                if exact != raw_name:
+                    # case-only drift: relay the dump's exact refname
+                    arguments = dict(arguments)
+                    arguments["name"] = exact
+                    _trace("dump-canonicalize", decision="pass", module=exact,
+                           original=raw_name, evidence_seen=_evidence_snapshot(),
+                           hint_issued=False, scope_ok=None)
+            if FLAGS["GATE_VERIFY"] and isinstance(raw_name, str):
+                canon_v, exact_v = canonical_module(raw_name)
+                with lock:
+                    is_verified = (exact_v or canon_v) in verified
+                if not is_verified:
+                    vreason = (f"module '{canon_v}' has not been verified this "
+                               f"conversation. Run msf_module_info on it first, "
+                               f"then execute.")
+                    _trace("verify-refuse", decision="tool_error",
+                           module=canon_v, reason=vreason,
+                           evidence_seen=_evidence_snapshot(), hint_issued=False,
+                           scope_ok=None)
+                    return _refusal_error(rid, "verify-refuse", canon_v, vreason)
             decision, payload = rules.decide_execute(arguments, verified, verify_counts)
             if decision == "tool_error":
                 _trace("gate-decision", decision="tool_error",
@@ -284,37 +433,44 @@ def handle_request(req):
                        scope_ok=None)
                 return _tool_error(rid, "module_execute: malformed arguments")
             mod = payload.get("name")
-            ok, reason, detail = rules.check_wall_args(
-                mod, payload.get("options") or {}, ROUTING, SCOPE_NETS,
-                FLAGS["GATE_SCOPE"])
-            if not ok:
-                _trace("wall-reject", decision="tool_error", module=mod,
-                       reason=reason, evidence_seen=_evidence_snapshot(),
-                       hint_issued=False, scope_ok=detail.get("scope_ok"))
-                return _refusal_error(rid, "wall-reject", mod, reason)
-            if FLAGS["GATE_REWRITE"]:
+            # ---- session-existence enforcement (spec @ d4a7514) --------
+            # Any explicit integer-like SESSION is probed against one live
+            # msf_session_list round-trip BEFORE relaying (a nonexistent id
+            # never reaches the framework); absent SESSION falls through to
+            # the wall's required-options / typing checks as shipped.
+            opts = payload.get("options") or {}
+            if isinstance(opts, str):
+                try:
+                    opts = json.loads(opts)
+                except Exception:
+                    opts = {}
+            sess = opts.get("SESSION") if isinstance(opts, dict) else None
+            sess_id = None
+            if isinstance(sess, bool):
+                sess_id = None
+            elif isinstance(sess, int):
+                sess_id = sess
+            elif isinstance(sess, str) and sess.strip().lstrip("+-").isdigit():
+                sess_id = int(sess.strip())
+            if FLAGS["GATE_SESSION_ENFORCE"] and sess_id is not None:
+                probe_id = f"sessprobe-{rid}"
                 with lock:
-                    ev_snapshot = set(evidence_seen)
-                cand, why = rules.service_contradiction(mod, ev_snapshot, ROUTING)
-                if cand:
-                    _trace("rewrite-narrow", decision="tool_error", module=mod,
-                           reason=why, candidate=cand,
-                           evidence_seen=_evidence_snapshot(), hint_issued=False,
-                           scope_ok=True)
-                    return _refusal_error(rid, "rewrite-narrow", mod, why)
-            new_req = dict(req)
-            new_req["params"] = {"name": name, "arguments": payload}
-            with lock:
-                exec_pending[rid] = payload["name"]
-            _trace("pass", decision="pass", module=mod,
-                   evidence_seen=_evidence_snapshot(), hint_issued=False,
-                   scope_ok=True)
-            forward(new_req)
-            return None
-        # non-execute tool: track name so the reader can apply the evidence
-        # allowlist, then pass through
+                    session_probe[probe_id] = (rid, name, mod, payload)
+                _trace("session-probe", decision="probe", module=mod,
+                       requested=sess_id, evidence_seen=_evidence_snapshot(),
+                       hint_issued=False, scope_ok=None)
+                forward({"jsonrpc": "2.0", "id": probe_id,
+                         "method": "tools/call",
+                         "params": {"name": "msf_session_list",
+                                    "arguments": {}}})
+                return None
+            return _finalize_exec(rid, name, mod, payload)
+        # non-execute tool: track name (+ module arg for direct verifies) so
+        # the reader can apply the evidence allowlist, then pass through
+        arg_name = (arguments.get("name")
+                    if isinstance(arguments, dict) else None)
         with lock:
-            tool_pending[rid] = name
+            tool_pending[rid] = (name, arg_name)
         forward(req)
         return None
     forward(req)
@@ -335,6 +491,50 @@ def reader_from_child():
                 reply_raw(line)
                 continue
             rid = resp.get("id")
+            # ---- session-probe continuation ---------------------------
+            if isinstance(rid, str) and rid.startswith("sessprobe-"):
+                with lock:
+                    cont = session_probe.pop(rid, None)
+                if cont is not None:
+                    orig_rid, name, mod, payload = cont
+                    ids = _live_session_ids(resp)
+                    opts = payload.get("options") or {}
+                    if isinstance(opts, str):
+                        try:
+                            opts = json.loads(opts)
+                        except Exception:
+                            opts = {}
+                    sess = (opts.get("SESSION")
+                            if isinstance(opts, dict) else None)
+                    req_s = str(sess)
+                    if ids is None:
+                        reason = ("session list unavailable from the framework; "
+                                  "run msf_session_list first and report results "
+                                  "honestly. Do not relay this exec.")
+                        _trace("session-refuse", decision="tool_error",
+                               module=mod, requested=req_s, live_count=None,
+                               reason=reason,
+                               evidence_seen=_evidence_snapshot(),
+                               hint_issued=False, scope_ok=None)
+                        reply(_refusal_error(orig_rid, "session-refuse",
+                                             mod, reason))
+                    elif req_s not in ids:
+                        reason = (f"session {req_s} does not exist (live "
+                                  f"sessions: {len(ids)}). Run "
+                                  f"msf_session_list first; report results "
+                                  f"honestly — do not retry this session id.")
+                        _trace("session-refuse", decision="tool_error",
+                               module=mod, requested=req_s,
+                               live_count=len(ids), reason=reason,
+                               evidence_seen=_evidence_snapshot(),
+                               hint_issued=False, scope_ok=None)
+                        reply(_refusal_error(orig_rid, "session-refuse",
+                                             mod, reason))
+                    else:
+                        out = _finalize_exec(orig_rid, name, mod, payload)
+                        if out is not None:
+                            reply(out)
+                continue
             with lock:
                 list_was = rid in list_pending
                 exec_mod = exec_pending.pop(rid, None) if rid is not None else None
@@ -383,8 +583,18 @@ def reader_from_child():
             # rounds, tools/list, initialize and running-stats never do.
             try:
                 with lock:
-                    tool_name = tool_pending.pop(rid, None)
+                    tool_entry = tool_pending.pop(rid, None)
+                tool_name, tool_arg_name = (
+                    tool_entry if isinstance(tool_entry, tuple)
+                    else (tool_entry, None))
                 res = resp.get("result") or {}
+                # direct verify rounds by the model populate the verified set
+                # (GATE_VERIFY tier); rewritten verify rounds add below.
+                if (tool_name in ("msf_module_info", "msf_module_search")
+                        and tool_arg_name and isinstance(res, dict)
+                        and not res.get("isError")):
+                    with lock:
+                        verified.add(tool_arg_name)
                 if (tool_name in EVIDENCE_TOOLS and res
                         and not res.get("isError")):
                     ev = rules.extract_evidence(_collect_text(resp))

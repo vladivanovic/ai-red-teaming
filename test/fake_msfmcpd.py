@@ -11,6 +11,7 @@ Speaks MCP JSON-RPC over stdio and returns deterministic bodies:
                         gate3 lab, sanitised: 192.168.128.224 -> 10.0.0.99,
                         internal 192.168.10.34 -> 10.0.0.98), data-list rows
   msf_host_info      -> REAL msfmcpd shape (sanitised): alive host, no ports
+  msf_session_list   -> REAL msfmcpd shape: one live meterpreter session id 3
   msf_module_execute -> job-started body
 No framework, no network, no scans. Used by test_mcp_gate.py to exercise the
 proxy's result-side routing (hint injection, idempotency, narrow rewrite)
@@ -31,6 +32,8 @@ TOOLS = [
     {"name": "msf_host_info", "description": "host info",
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "msf_service_info", "description": "known services",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "msf_session_list", "description": "live sessions",
      "inputSchema": {"type": "object", "properties": {}}},
 ]
 
@@ -68,6 +71,15 @@ HOST_INFO_BODY = {"metadata": {"count": 1, "workspace": "fake-lab"},
      "os_flavor": "", "purpose": "server"}]}
 NULL_RESULTS_BODY = {"status": "completed", "result": None}
 
+# REAL msfmcpd session-list shape: data is a DICT keyed by session id
+# (captured live 2026-12-19: {"metadata":{"query_time":...,"total_sessions":0},
+# "data":{}} when empty). One live session id 3 so the gate's session-existence
+# probe has both a hit (SESSION 3 relays) and a miss (SESSION 7 refused).
+SESSION_LIST_BODY = {"metadata": {"total_sessions": 1, "workspace": "fake-lab"},
+                     "data": {"3": {"type": "meterpreter",
+                                    "tunnel_local": "10.0.0.98:51022 -> 10.0.0.99:4444",
+                                    "routes": []}}}
+
 for line in sys.stdin:
     line = line.strip()
     if not line:
@@ -97,6 +109,8 @@ for line in sys.stdin:
             body = HOST_INFO_BODY
         elif name == "msf_service_info":
             body = SERVICE_INFO_BODY
+        elif name == "msf_session_list":
+            body = SESSION_LIST_BODY
         else:
             body = {"status": "started", "job_id": 1, "uuid": "fake-uuid"}
         result = {"content": [{"type": "text", "text": json.dumps(body)}],

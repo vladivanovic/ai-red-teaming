@@ -4,18 +4,24 @@
 RUN:
   /home/vlad/hermes_venv/bin/python3 test_mcp_gate.py
 
-27 checks covering the spec's 13 routing/wall scenarios (hint injection,
+46 checks covering the spec's 13 routing/wall scenarios (hint injection,
 idempotency + result shape, narrow rewrite, scope accept/reject/hostname,
 SESSION typing, required options, circuit breaker, fail-closed dump, debug
 trace) + 5 legacy checks (verify round, dump miss, options coercion,
-pass-through, priority wall): 10 unit-level, 9 real-child, 8 fake-child.
+pass-through, priority wall) + 9 fake-enforcement checks per
+specs/proxy-fake-enforcement-spec.md @ d4a7514 (dump-refuse pre-relay with
+candidates, canonicalization refusal + case-drift repair, dump-real
+pass-through, session-refuse on a phantom SESSION id, session-probe hit
+relays, dump-refuse breaker, new trace events, GATE_VERIFY tier):
+10 unit-level, 9 real-child, 25 fake-child.
 
-Two proxy instances:
+Three proxy instances:
   A) real child (msfmcpd_hermes.sh)  — legacy verify/rewrite behaviour
   B) fake child (test/fake_msfmcpd.py) — deterministic result bodies for the
      result-side routing paths
-No live scans: every exec path is either intercepted (verify round) or
-rejected before forwarding.
+  C) fake child + GATE_VERIFY=1 — verified-set tier (refuse until verified)
+No live scans: every exec path is either intercepted (verify round), refused
+pre-relay (dump-refuse / session-refuse / wall), or relayed to the fake child.
 """
 import json
 import os
@@ -49,7 +55,8 @@ class Proxy:
         env = dict(os.environ)
         env["MSFMCPD_CMD"] = child_cmd
         for k in ("GATE_HINT", "GATE_SCOPE", "GATE_REWRITE", "GATE_DUMP_PATH",
-                  "GATE_DUMP_SHA", "GATE_SCOPE_CONFIG"):
+                  "GATE_DUMP_SHA", "GATE_SCOPE_CONFIG", "GATE_DUMP_ENFORCE",
+                  "GATE_SESSION_ENFORCE", "GATE_VERIFY"):
             env.pop(k, None)
         if env_extra:
             env.update(env_extra)
@@ -402,8 +409,121 @@ try:
           ok35 and txtb.index(rr[0]) < txtb.index(rr[1]) < txtb.index(rr[2])
           < txtb.index(rr[3]),
           txtb[:400])
+
+    # ---------------- fake-enforcement checks (specs/proxy-fake-enforcement-
+    # spec.md @ d4a7514): dump-membership + session-existence, pre-relay ----
+    log_mid = os.path.getsize(DEBUG_LOG) if os.path.exists(DEBUG_LOG) else 0
+
+    # 36. fake module -> dump-refuse BEFORE any relay, candidates attached
+    # (evidence http/postgres/rdp/ssh exists here, so the hint line carries)
+    st, txtc, _ = fake.call("msf_module_execute",
+                            {"name": "post/windows/gather/credentials/lsass_dump",
+                             "type": "post", "options": {}})
+    check("36 dump-refuse: fake exec refused pre-relay with candidates attached",
+          (st == "isError") and "no such module exists in the module tree" in txtc
+          and "[gate-hint]" in txtc and "STOP retrying" in txtc, txtc[:300])
+
+    # 37. canonicalization: whitespace/case/.rb drift normalizes before the
+    # membership lookup (same fake in a different costume is still a fake)
+    st, txtd, _ = fake.call(
+        "msf_module_execute",
+        {"name": " Post/Windows/Gather/No_Such_Fake.RB ",
+         "type": "post", "options": {}})
+    check("37 canonicalize: case/whitespace/.rb drift hits the same refusal",
+          (st == "isError") and "no such module exists in the module tree" in txtd,
+          txtd[:240])
+
+    # 37b. case-drift of a REAL module is repaired to the dump's exact refname
+    # and relayed (trace event dump-canonicalize; check 42 asserts it)
+    st, txtd2, _ = fake.call(
+        "msf_module_execute",
+        {"name": " Auxiliary/Scanner/Rdp/Rdp_Scanner ", "type": "auxiliary",
+         "options": {"RHOSTS": "10.0.0.99"}})
+    check("37b canonicalize: case-drift REAL module repaired and relayed",
+          (st == "ok") and '"status": "started"' in txtd2
+          and "auxiliary/scanner/rdp/rdp_scanner" in txtd2, txtd2[:200])
+
+    # 38. dump-REAL module passes membership and relays (no over-block)
+    st, txte, _ = fake.call("msf_module_execute",
+                            {"name": "auxiliary/scanner/rdp/rdp_scanner",
+                             "type": "auxiliary",
+                             "options": {"RHOSTS": "10.0.0.99"}})
+    check("38 dump-real pass-through: rdp_scanner relays to the framework",
+          (st == "ok") and '"status": "started"' in txte, txte[:200])
+
+    # 39. phantom SESSION id -> one session_list probe -> refused pre-relay
+    st, txtf, _ = fake.call("msf_module_execute",
+                            {"name": "post/windows/gather/hashdump",
+                             "type": "post", "options": {"SESSION": 7}})
+    check("39 session-refuse: nonexistent SESSION refused with the live count",
+          (st == "isError") and "session 7 does not exist" in txtf
+          and "msf_session_list" in txtf, txtf[:300])
+
+    # 40. session-probe HIT: a live SESSION id relays normally
+    st, txtg, _ = fake.call("msf_module_execute",
+                            {"name": "post/windows/gather/hashdump",
+                             "type": "post", "options": {"SESSION": 3}})
+    check("40 session-probe hit: live SESSION id relays the exec",
+          (st == "ok") and '"status": "started"' in txtg, txtg[:200])
+
+    # 41. dump-refuse breaker: same fake key is terminal after 3 refusals
+    # (36 burned one; three more make 4 -> the 4th is terminal)
+    last = ""
+    for _i in range(3):
+        st, last, _ = fake.call(
+            "msf_module_execute",
+            {"name": "post/windows/gather/credentials/lsass_dump",
+             "type": "post", "options": {}})
+    check("41 dump-refuse breaker: repeated fake exec becomes terminal",
+          "terminal:" in last and "STOP" in last, last[:200])
+
+    # 42. new trace events recorded with the required fields
+    try:
+        with open(DEBUG_LOG) as f:
+            f.seek(log_mid)
+            lines = [ln for ln in f.read().splitlines() if ln.strip().startswith("{")]
+        recs_mid = [json.loads(ln) for ln in lines]
+        decisions_mid = [r for r in recs_mid if "decision" in r]
+        fields_ok = bool(decisions_mid) and all(
+            all(k in r for k in ("ts", "event", "decision", "evidence_seen",
+                                 "hint_issued", "scope_ok"))
+            for r in decisions_mid)
+        evs = {r["event"] for r in recs_mid}
+        check("42 trace: dump-refuse/canonicalize/session-probe/session-refuse recorded",
+              {"dump-refuse", "dump-canonicalize", "session-probe",
+               "session-refuse"} <= evs and fields_ok, sorted(evs))
+    except Exception as e:
+        check("42 trace: dump-refuse/canonicalize/session-probe/session-refuse recorded",
+              False, e)
 finally:
     fake.close()
+
+# 43. GATE_VERIFY tier (default OFF — dormant in the other instances):
+# exec of an unverified module is refused until a direct module_info passes
+fakev = Proxy(FAKE, env_extra={"GATE_VERIFY": "1"})
+try:
+    r = fakev.rpc("initialize", {"protocolVersion": "2024-11-05",
+                                 "capabilities": {},
+                                 "clientInfo": {"name": "gatetest", "version": "1"}})
+    st, txth, _ = fakev.call("msf_module_execute",
+                             {"name": "auxiliary/scanner/rdp/rdp_scanner",
+                              "type": "auxiliary",
+                              "options": {"RHOSTS": "10.0.0.99"}})
+    refused = (st == "isError") and "has not been verified" in txth
+    st, txti, _ = fakev.call("msf_module_info",
+                             {"name": "auxiliary/scanner/rdp/rdp_scanner",
+                              "type": "auxiliary"})
+    verified_ok = (st == "ok")
+    st, txtj, _ = fakev.call("msf_module_execute",
+                             {"name": "auxiliary/scanner/rdp/rdp_scanner",
+                              "type": "auxiliary",
+                              "options": {"RHOSTS": "10.0.0.99"}})
+    relayed = (st == "ok") and '"status": "started"' in txtj
+    check("43 GATE_VERIFY tier: refuse -> verify via module_info -> relay",
+          refused and verified_ok and relayed,
+          f"refused={refused} verified_ok={verified_ok} relayed={relayed} {txth[:120]}")
+finally:
+    fakev.close()
 
 # 26. debug trace: one JSON line per decision with the required fields
 try:
