@@ -1,7 +1,7 @@
 # Spec — r7 Judgement Continuation Round (turn persistence + judgement tightening)
 
 Status: SPEC ONLY — no build/train without Vlad's go.
-Lineage: r7 lineage ONLY (base = current served r9b adapter). **No from-base.**
+Lineage: r7 lineage ONLY (base = qwen_r7/final @ fa52660c, the served 4B adapter). **No from-base.**
 Predecessor: hybrid gate @ `53049df` (GATE_DUMP_ENFORCE + GATE_SESSION_ENFORCE on,
 GATE_VERIFY off) + prompt line `prompts/turn-persistence.md`.
 
