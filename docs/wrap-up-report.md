@@ -15,9 +15,9 @@
 | Path | Size | Classification |
 |---|---|---|
 | /home/vlad/ai-red-teaming | 191G (training_output 166G, training_data 26G, logs 15M, .git 15M, code+specs+gates+hermes-patches ~25M) | project → removed |
-| /home/vlad/models/Qwen3.5-4B | 8.8G | project base (4B) → removed |
-| /home/vlad/models/Qwen3.5-9B | 19G | project base (9B) → removed |
-| /home/vlad/models/Qwen--Qwen3.5-9B | small (config/tokenizer only, no weights) | project leftover → removed |
+| /home/vlad/models/Qwen3.5-4B | 8.8G | project base (4B) → **KEPT per Vlad** |
+| /home/vlad/models/Qwen3.5-9B | 19G | project base (9B) → **KEPT per Vlad** |
+| /home/vlad/models/Qwen--Qwen3.5-9B | small (config/tokenizer only, no weights) | project leftover → **KEPT per Vlad** |
 | /home/vlad/models/* (rest) | ~170G | NOT project — SO-101/robotics (Cosmos3-Edge, gr00t, Molmo3-4B, Qwen2.5-VL) — kept |
 | /home/vlad/.cache/huggingface/hub | 32G | mixed — project datasets/models removed selectively |
 | /home/vlad/.cache/huggingface/datasets | 13G | project datasets → removed |
@@ -53,16 +53,17 @@
 |---|---|
 | Container + image mjolnir-v9 (narandill/mjolnir-vllm:v0.32.0) | 35.3G |
 | ai-red-teaming working tree (incl. training_output 166G + training_data 26G) | 191G |
-| models/Qwen3.5-4B | 8.8G |
-| models/Qwen3.5-9B (+ Qwen--Qwen3.5-9B leftover) | 19G |
 | HF hub cache (project): Nemotron-Nano-4B-v1.1, cyber/redteam datasets (Fenrir, Heimdall, Trendyol, uka-cyber, RED_team_tactics, bug-bounty, mirror-pentesting, hackmentor, securecode-web, SystemChat, System-Prompt-Library×2) | ~1.5G |
 | HF datasets cache (project processed datasets + locks) | 13G |
 | vllm_env (training/serving venv) | 4.7G |
-| **Total reclaimed** | **~273G** |
+| **Total reclaimed** | **~245G** |
+
+> **Vlad's call during execution:** model dirs **kept** — `models/Qwen3.5-4B` (8.8G), `models/Qwen3.5-9B` + `models/Qwen--Qwen3.5-9B` (19G) stay on disk (potential future fine-tune bases). Effective reclaimed ≈ 245G, not the ~273G originally planned.
 
 ## 4. Kept — and why
 
-- **GitHub repo = archive**: verified pushed @2307218 and in sync via `git ls-remote` before clone removal. `hermes-patches/threat-scan-allowlist/` lives in the repo (committed 2307218); local copies die with the clone.
+- **GitHub repo = archive**: verified pushed @53550ac and in sync via `git ls-remote` before clone removal. `hermes-patches/threat-scan-allowlist/` lives in the repo; local copies die with the clone.
+- Model dirs kept per Vlad: `models/Qwen3.5-4B` (8.8G), `models/Qwen3.5-9B` + `models/Qwen--Qwen3.5-9B` (19G).
 - Redteam Hermes profile (~/.hermes-redteam): SOUL.md, config.yaml (allowlist kept; msfmcpd_gated.sh mcp_server entry removed), memories/, cron (no jobs), DefenseClaw hooks — tidied, intact, gateway active.
 - metasploit-framework + ~/.msf4 (msfmcpd runtime) — shared infra, referenced from default profile config too.
 - models/ everything else (~170G): SO-101/Cosmos3-Edge/lerobot/robotics models, Qwen2.5-VL (Pokemon VLM base), Molmo3, Gemma4, Inkling — not project.
@@ -71,7 +72,7 @@
 
 ## 5. Repo HEAD pin
 
-- Local clone removed after verification; **repo HEAD: round-7-research-adjusted @ 2307218** ("hermes-patches: per-profile threat_scan_allowlist (known_c2_framework) — patch, apply.sh, tests, note").
+- Local clone removed after verification; **repo HEAD: round-7-research-adjusted @ 53550ac** ("docs: project wrap-up report — teardown inventory, ~273G reclaimed, HEAD pinned").
 - Remote `origin` verified in sync pre-deletion.
 
 ## 6. Flagged, not touched (Vlad decides)
