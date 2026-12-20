@@ -80,3 +80,13 @@
 1. **Default profile config.yaml line 223**: `msfmcpd_gated.sh` MCP server still configured and now points at a deleted script — will error on next MCP init if triggered. Remove the entry, or preserve msf_mcp_gate.py + msfmcpd_gated.sh under a shared path (e.g. /home/vlad/hermes-infra/) if the default profile should keep a gated MSF MCP.
 2. `~/.cache/huggingface/hub` still holds non-project models (Molmo3 19G, gr00t 12G) — kept (not project).
 3. `config.yaml.backup.pre-v9-swap` in the redteam profile — kept (profile hygiene, not project code).
+
+## 7. Addendum — same-day teardown extension (Vlad order, later on 2026-12-20)
+
+Vlad ordered the redteam Hermes profile and the kept model dirs removed as well:
+
+- `hermes-gateway-redteam.service`: stopped, disabled, unit file removed, daemon-reloaded. No redteam gateway processes remain.
+- `~/.hermes-redteam` profile directory (814M) deleted — SOUL.md, config (threat_scan_allowlist), memories, DefenseClaw hook wiring all gone. The allowlist patch itself survives in this repo (`hermes-patches/threat-scan-allowlist/`, hermes-agent base a428f5344f7).
+- Model dirs deleted per Vlad's reversal: `models/Qwen3.5-4B` (8.8G), `models/Qwen3.5-9B` (19G), `models/Qwen--Qwen3.5-9B` (19G). §3/§4 "kept" rows above are superseded by this section.
+- Cumulative project reclaim: **~280G** (disk 537G → 362G).
+- Still standing (not Hermes-profile): DefenseClaw redteam home `~/.defenseclaw-redteam` + its gateway on :18980; default-profile config's dead `msfmcpd_gated.sh` reference + 3 in-memory msfmcpd proxy processes (fail at next default-gateway restart) — Vlad's call.
