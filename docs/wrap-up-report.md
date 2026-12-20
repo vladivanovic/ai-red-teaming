@@ -54,11 +54,11 @@
 | Container + image mjolnir-v9 (narandill/mjolnir-vllm:v0.32.0) | 35.3G |
 | ai-red-teaming working tree (incl. training_output 166G + training_data 26G) | 191G |
 | HF hub cache (project): Nemotron-Nano-4B-v1.1, cyber/redteam datasets (Fenrir, Heimdall, Trendyol, uka-cyber, RED_team_tactics, bug-bounty, mirror-pentesting, hackmentor, securecode-web, SystemChat, System-Prompt-Library×2) | ~1.5G |
-| HF datasets cache (project processed datasets + locks) | 13G |
+| HF datasets cache (project processed datasets + locks) | ~0.7G (datasets/json 12G generic cache unattributable — kept, flagged) |
 | vllm_env (training/serving venv) | 4.7G |
-| **Total reclaimed** | **~245G** |
+| **Total reclaimed** | **~233G** |
 
-> **Vlad's call during execution:** model dirs **kept** — `models/Qwen3.5-4B` (8.8G), `models/Qwen3.5-9B` + `models/Qwen--Qwen3.5-9B` (19G) stay on disk (potential future fine-tune bases). Effective reclaimed ≈ 245G, not the ~273G originally planned.
+> **Vlad's call during execution:** model dirs **kept** — `models/Qwen3.5-4B` (8.8G), `models/Qwen3.5-9B` + `models/Qwen--Qwen3.5-9B` (19G) stay on disk (potential future fine-tune bases). Effective reclaimed ≈ 233G (df: 537G→408G incl. docker image in /var).
 
 ## 4. Kept — and why
 
